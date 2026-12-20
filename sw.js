@@ -3,7 +3,7 @@
 // l'app non funziona offline: senza rete le navigazioni ricevono offline.html.
 // Cacheiamo solo lo shell statico dello stesso dominio.
 
-const CACHE_NAME = "polo-logistico-shell-v15";
+const CACHE_NAME = "polo-logistico-shell-v16";
 const PAGINA_OFFLINE = "./offline.html";
 const PREFISSO_GUIDA = new URL("./guida/", self.location).pathname;
 const SHELL_FILES = [
@@ -46,8 +46,11 @@ self.addEventListener("fetch", (event) => {
   // La guida (guida/) è un sito a parte: niente cache della shell né offline.html
   if (url.pathname.startsWith(PREFISSO_GUIDA) || url.pathname === PREFISSO_GUIDA.slice(0, -1)) return;
 
+  // Le pagine si chiedono sempre al server ("no-cache" = ricontrolla, costa poco se non è
+  // cambiata): così index.html con i nuovi ?v= degli script arriva subito dopo ogni push.
+  const richiesta = req.mode === "navigate" ? fetch(req.url, { cache: "no-cache" }) : fetch(req);
   event.respondWith(
-    fetch(req)
+    richiesta
       .then((resp) => {
         // Gli URL con parametri (es. adesione.html?t=<token>) non vanno mai in cache
         if (resp.ok && resp.type === "basic" && !url.search) {
