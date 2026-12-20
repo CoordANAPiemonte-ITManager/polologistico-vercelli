@@ -595,6 +595,7 @@ async function renderHome(){
   const content = document.getElementById("page-content");
   const puoVedereAutomezzi = userCanSee("automezzi");
   const puoVedereTlc = userCanSee("tlc");
+  const puoVedereVolontari = userCanSee("volontari");
 
   let html = "";
 
@@ -624,12 +625,27 @@ async function renderHome(){
     `;
   }
 
-  if (!puoVedereAutomezzi && !puoVedereTlc){
+  if (puoVedereVolontari){
+    html += `
+      <div class="collapse-block">
+        <button class="collapse-head" id="toggle-formazione-volontari">
+          <span>🎓 Formazione Volontari</span>
+          <span class="collapse-badge" id="badge-formazione-volontari"></span>
+          <span class="collapse-arrow">▾</span>
+        </button>
+        <div class="collapse-body" id="body-formazione-volontari"></div>
+      </div>
+    `;
+  }
+
+  if (!puoVedereAutomezzi && !puoVedereTlc && !puoVedereVolontari){
     html = `<div class="empty-state"><div class="ic">👋</div>Nessuna sezione abilitata per il tuo utente. Contatta un IT Administrator.</div>`;
   }
 
   content.innerHTML = html;
 
+  // in parallelo: i volontari sono tanti e non devono rallentare gli altri riquadri (volontari.js)
+  if (puoVedereVolontari) caricaBloccoFormazioneVolontari();
   if (puoVedereAutomezzi) await caricaBloccoScadenzeAutomezzi();
   if (puoVedereTlc) await caricaBloccoTlcInUso();
 }

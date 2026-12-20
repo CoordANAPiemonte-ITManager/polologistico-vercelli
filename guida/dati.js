@@ -106,7 +106,11 @@ const PAGINE = [
         <div class="m-riga">TLC0012 · Portatile · Sez. Vercelli</div>
         <div class="m-riga">TLC0031 · Veicolare · Sez. Asti</div></div>
     </div>
-    <div class="m-azioni">${btn("📄 Report revisioni scadute/in scadenza","report","scuro")}</div>`),
+    <div class="m-azioni">${btn("📄 Report revisioni scadute/in scadenza","report","scuro")}</div>
+    <div class="m-box" data-h="formazione"><div class="m-box-t">🎓 Formazione Volontari</div>
+      <div class="m-riga"><b>412</b> volontari attivi · <b>78%</b> in regola · ${tag("23 in scadenza","g")} ${tag("9 con corsi scaduti","r")}</div>
+      <div class="m-riga">ROSSI MARIO (Vercelli) · 12 ore · scade il 15/01/2027</div>
+      <div class="m-azioni">${btn("Apri il cruscotto","","")}</div></div>`),
   passi:[
     {t:"Il menu a sinistra", d:"Qui trovi tutte le sezioni dell'app. Vedi solo quelle per cui hai il permesso: se ti manca una voce, chiedi all'amministratore.", h:"menu",
      v:"A sinistra c'è il menu con le sezioni. Te lo ricordo: vedi solo quelle per cui hai il permesso."},
@@ -116,6 +120,8 @@ const PAGINE = [
      v:"Qui a fianco vedi le radio che in questo momento sono fuori, consegnate e non ancora rientrate, con la Sezione che le ha in carico. Comodo per sapere dove sono senza chiedere in giro."},
     {t:"Report revisioni", d:"Scarica in PDF l'elenco delle revisioni scadute o in scadenza.", h:"report",
      v:"Con questo pulsante scarichi un PDF con l'elenco delle revisioni scadute o in scadenza."},
+    {t:"Formazione Volontari", d:"Se hai il permesso Formazione Volontari vedi quanti volontari sono in regola con i corsi, quanti corsi scadono nei prossimi 90 giorni e le prime scadenze. Apri il cruscotto porta alla pagina completa.", h:"formazione",
+     v:"Se segui la formazione, in fondo trovi anche il riquadro dei volontari. Ti dice quanti sono in regola con i corsi, quanti corsi scadono nei prossimi tre mesi, e chi scade per primo. Con Apri il cruscotto vai alla pagina completa."},
     {t:"Uscire", d:"Per sicurezza l'app non ti tiene collegato: ogni volta che la riapri devi rientrare con email e password. Quando hai finito premi Esci.", h:"esci",
      v:"E quando hai finito, premi Esci, in fondo al menu. Soprattutto se sei su un computer che usano anche altri."}
   ]
@@ -221,17 +227,22 @@ const PAGINE = [
   perche:"L'anagrafica dei volontari del 1° Raggruppamento, presa dal PIA, con i corsi e le abilitazioni di ognuno.",
   chi:"Per ora solo gli amministratori.",
   video:"", audio:"",
-  intro:"Passiamo alla Formazione Volontari. Qui c'è l'elenco dei volontari del primo Raggruppamento, cioè Piemonte, Liguria e Valle d'Aosta, preso dal PIA. E per ognuno vediamo a colpo d'occhio quali corsi e abilitazioni ha.",
+  intro:"Passiamo alla Formazione Volontari. Qui c'è l'elenco dei volontari del primo Raggruppamento, cioè Piemonte, Liguria e Valle d'Aosta, preso dal PIA. Si parte dal Cruscotto, che ti dà la situazione in un colpo d'occhio, e poi per ogni volontario vediamo quali corsi e abilitazioni ha.",
   schermo: () => app("volontari","Formazione Volontari", `
     <div class="m-barra" data-h="ambito">${btn("CAP","","grigio")}${btn("CAL","","grigio")}${btn("1° RGPT","")}</div>
     <div class="m-barra" data-h="filtri">${cerca("Cerca per nome o codice fiscale…")}${sel("Regione: Tutte")}${sel("Sezione: Tutte")}${sel("Attivo")}<span>☐ Mostra esclusi (4)</span>${btn("Corsi e abilitazioni","","grigio")}${btn("Azzera filtri","","grigio")}</div>
-    <div class="m-barra">${tabs(["Elenco","Riepilogo","Richieste alle Sezioni","Da validare (3)"],"schede")}<span class="m-sp"></span>${btn("Esporta Excel","excel","grigio")}${btn("Importa da PIA","importa")}${btn("⚙ Corsi e abilitazioni","requisiti","scuro")}</div>
+    <div class="m-barra">${tabs(["Cruscotto","Elenco","Riepilogo","Richieste alle Sezioni","Da validare (3)"],"schede")}<span class="m-sp"></span>${btn("Esporta Excel","excel","grigio")}${btn("Importa da PIA","importa")}${btn("⚙ Corsi e abilitazioni","requisiti","scuro")}</div>
+    <div class="m-box" data-h="cruscotto"><div class="m-box-t">Cruscotto</div>
+      <div class="m-riga"><b>412</b> volontari · <b>78%</b> in regola · ${tag("23 in scadenza entro 90 gg","g")} ${tag("9 con corsi scaduti","r")} ${tag("14 con corsi mancanti","n")}</div>
+      <div class="m-riga">Situazione per corso: ${tag("valido","v")}${tag("in scadenza","g")}${tag("scaduto","r")}${tag("mancante","n")} · Prossime scadenze · Sezioni dalla meno in regola</div></div>
     ${tab([["Cognome","Nome","Sezione","Età","Note","Base 4 ore","12 ore","Caposquadra"],["ROSSI","MARIO","VERCELLI","54","📝",tag("🎓","v"),tag("↻","g"),tag("✓","v")],["DE LUCA","ANNA MARIA","GENOVA","38","＋",tag("✓","v"),tag("✓","g"),""],["BIANCHI","LUIGI","AOSTA","61","＋",tag("✓","v"),tag("✓","r"),tag("!","n")]],"elenco")}
     <div class="m-riga" data-h="note">Colonna Note: 📝 c'è una nota · 🚫 escluso (si vede con «Mostra esclusi») · ＋ aggiungi una nota</div>
     <div class="m-riga" data-h="spunte">${tag("✓","v")} valido · ${tag("✓","g")} in scadenza · ${tag("↻","g")} da aggiornare · ${tag("✓","r")} scaduto · ${tag("!","n")} anomalia · ${tag("🎓","v")} dalla Scuola</div>`),
   passi:[
     {t:"Scegli l'ambito", d:"CAP = solo Piemonte. CAL = solo Liguria. 1° RGPT = Piemonte, Liguria e Valle d'Aosta (è quello di partenza).", h:"ambito",
      v:"In alto scegli l'ambito. CAP mostra solo il Piemonte, CAL solo la Liguria, e primo Raggruppamento le tre regioni insieme, che è quello di partenza."},
+    {t:"Il Cruscotto", d:"È la prima scheda. In alto i numeri: volontari, percentuale in regola con i corsi obbligatori, corsi in scadenza, volontari con corsi scaduti o mancanti. Sotto: una barra colorata per ogni corso, le prossime scadenze (30, 60, 90 o 180 giorni, anche in Excel) e le Sezioni dalla meno in regola. Clicca un numero, un colore, una scadenza o una Sezione per aprire l'Elenco già filtrato. Il Cruscotto segue i filtri in alto.", h:"cruscotto",
+     v:"Appena entri trovi il Cruscotto. In alto hai i numeri importanti: quanti volontari sono in regola con i corsi obbligatori, quanti corsi scadono a breve, e chi ha corsi scaduti o mancanti. Sotto vedi una barra colorata per ogni corso, l'elenco delle prossime scadenze, che puoi anche scaricare in Excel, e le Sezioni messe peggio in cima. Qualsiasi cosa clicchi ti porta all'Elenco con solo quei volontari."},
     {t:"Trova chi ti serve", d:"Filtra per Regione, Sezione, età, stato e «da verificare», o cerca per nome e codice fiscale. «Mostra esclusi» fa rivedere anche i volontari esclusi con una nota. Con Corsi e abilitazioni scegli per ogni corso: valido, in scadenza, da aggiornare, scaduto o mancante. Azzera filtri riparte da capo.", h:"filtri",
      v:"Poi restringi l'elenco come ti serve: per Sezione, per età, oppure cerchi un nome o un codice fiscale. Col pulsante Corsi e abilitazioni puoi chiedere, per esempio, tutti quelli che devono fare l'aggiornamento del corso dodici ore. E se ti perdi, Azzera filtri e si riparte."},
     {t:"L'elenco", d:"Nome, Sezione ed età arrivano dal PIA e qui non si modificano. Clicca un'intestazione per ordinare. Sopra vedi quanti volontari sono visualizzati sul totale.", h:"elenco",

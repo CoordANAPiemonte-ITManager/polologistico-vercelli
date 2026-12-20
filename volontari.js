@@ -48,7 +48,7 @@ const VOL_CAMPI_IMPORT = [
 // Bookmarklet "Copia da PIA" (da non modificare: legge la tabella Schede Volontari del PIA)
 const VOL_BOOKMARKLET = String.raw`javascript:(()=>{const g=document.getElementById('gvCustomers');if(!g){alert('Apri PIA > Schede Volontari');return}if(document.querySelector('a[href*="Page$"]')&&!confirm('Ci sono altre pagine: imposta Righe = TUTTE e premi Filtra. Copiare comunque solo questa pagina?'))return;const out=['SEZIONE\tMAT_GISA\tMAT_VOLA\tCOGNOME_NOME\tCF\tGRUPPO\tSQUADRA\tOBSOLETO'];let n=0;[...g.rows].slice(1).forEach(r=>{if(r.cells.length<9)return;const c=[...r.cells].slice(1,9).map(x=>x.innerText.replace(/\s+/g,' ').trim());if(!/^[A-Z0-9]{16}$/i.test(c[4]))return;out.push(c.join('\t'));n++});navigator.clipboard.writeText(out.join('\n')).then(()=>alert(n+' volontari copiati. Incollali in Polo Logistico > Volontari > Importa da PIA'))})();`;
 
-let _vol = { volontari:[], perId:new Map(), sezioni:[], requisiti:[], stato:new Map(), note:new Map(), esclusi:new Map(), vista:"elenco" };
+let _vol = { volontari:[], perId:new Map(), sezioni:[], requisiti:[], stato:new Map(), note:new Map(), esclusi:new Map(), vista:"cruscotto", cruGiorni:90 };
 let _volFiltro = volFiltroIniziale();
 let _volOrdine = { col:"cognome", dir:1 };
 let _volImport = null;
@@ -56,7 +56,7 @@ let _volCatalogoCorsi = null;
 let _volListenerDocumento = false;
 
 function volFiltroIniziale(){
-  return { regioni:[...VOL_REGIONI], sezioni:[], etaDa:"", etaA:"", stato:"ATTIVO", daVerificare:false, esclusi:false, q:"", req:{} };
+  return { regioni:[...VOL_REGIONI], sezioni:[], etaDa:"", etaA:"", stato:"ATTIVO", daVerificare:false, esclusi:false, q:"", req:{}, cru:"" };
 }
 
 /* ---------- Permessi (solo interfaccia: il vero controllo è la RLS) ---------- */
@@ -205,6 +205,7 @@ function volDisegnaPagina(){
 
     <div class="vol-azioni">
       <div class="modal-tabs vol-tabs">
+        <span class="modal-tab ${_vol.vista === "cruscotto" ? "active" : ""}" data-vista="cruscotto"><i class="ti ti-layout-dashboard" aria-hidden="true"></i> Cruscotto</span>
         <span class="modal-tab ${_vol.vista === "elenco" ? "active" : ""}" data-vista="elenco">Elenco</span>
         <span class="modal-tab ${_vol.vista === "riepilogo" ? "active" : ""}" data-vista="riepilogo">Riepilogo</span>
         ${volGestore() ? `
@@ -329,14 +330,14 @@ function volMultiSelect(wrap, { etichetta, tutte, opzioni, scelti, onChange }){
 }
 
 /* ---------- Filtri e ordinamento ---------- */
-function volFiltra(){
-  const f = _volFiltro;
+function volFiltra(f = _volFiltro){
   const reg = new Set(f.regioni), sez = new Set(f.sezioni);
   const q = volNorm(f.q);
   const da = f.etaDa === "" ? null : Number(f.etaDa);
   const a = f.etaA === "" ? null : Number(f.etaA);
   const attivi = new Set(volRequisitiAttivi().map(r => String(r.id)));
   const reqF = Object.entries(f.req).filter(([rid, modo]) => modo && attivi.has(rid));
+  const cruBase = f.cru ? volCruBase() : null;
   return _vol.volontari.filter(v => {
     if (reg.size && !reg.has(v.regione)) return false;
     if (sez.size && !sez.has(v.sezione)) return false;
@@ -346,6 +347,7 @@ function volFiltra(){
     if (da !== null && (v.eta === null || v.eta < da)) return false;
     if (a !== null && (v.eta === null || v.eta > a)) return false;
     if (q && !v._cerca.includes(q)) return false;
+    if (f.cru && !volCruValuta(v, cruBase)[f.cru]) return false;
     for (const [rid, modo] of reqF){
       const st = volStatoReq(v.id, rid);
       const regola = st === "VALIDO" || st === "IN_SCADENZA";
@@ -399,8 +401,22 @@ function volAggiornaVista(){
     return;
   }
   const lista = volFiltra();
-  if (conta) conta.textContent = `${lista.length} volontari visualizzati su ${_vol.volontari.length}` +
-    (_vol.esclusi.size && !_volFiltro.esclusi ? ` · ${_vol.esclusi.size} esclusi nascosti` : "");
+  if (conta){
+    conta.textContent = `${lista.length} volontari visualizzati su ${_vol.volontari.length}` +
+      (_vol.esclusi.size && !_volFiltro.esclusi ? ` · ${_vol.esclusi.size} esclusi nascosti` : "");
+    if (_volFiltro.cru && _vol.vista !== "cruscotto"){
+      conta.insertAdjacentHTML("beforeend", ` <button type="button" class="vol-cru-chip" id="vol-cru-togli">Dal cruscotto: ${VOL_CRU_FILTRI[_volFiltro.cru]} ✕</button>`);
+      document.getElementById("vol-cru-togli").addEventListener("click", () => { _volFiltro.cru = ""; volAggiornaVista(); });
+    }
+  }
+  if (_vol.vista === "cruscotto"){
+    // il filtro "dal cruscotto" vale solo per l'Elenco e il Riepilogo
+    const listaCru = _volFiltro.cru ? volFiltra({ ..._volFiltro, cru:"" }) : lista;
+    if (conta) conta.textContent = `Cruscotto su ${listaCru.length} volontari` +
+      (_vol.esclusi.size && !_volFiltro.esclusi ? ` · ${_vol.esclusi.size} esclusi nascosti` : "");
+    volRenderCruscotto(box, listaCru);
+    return;
+  }
   if (_vol.vista === "riepilogo") box.innerHTML = volHtmlRiepilogo(lista);
   else volRenderTabella(box, volOrdina(lista));
 }
@@ -821,6 +837,299 @@ function volHtmlRiepilogo(lista){
       </table>
     </div>
     <p class="vol-legenda">In regola = valido o in scadenza. Percentuali sui volontari visualizzati con i filtri attivi.</p>`;
+}
+
+/* =====================================================================
+   CRUSCOTTO (scheda iniziale della pagina e riquadro in Home)
+   Tutto calcolato in locale sui dati già caricati: nessuna query in più,
+   tranne il conteggio delle proposte da validare (solo gestore).
+   "In regola" = VALIDO o IN_SCADENZA sui corsi obbligatori (*);
+   se non ci sono corsi obbligatori vale su tutti i corsi attivi.
+   ===================================================================== */
+const VOL_CRU_STATI = ["VALIDO", "IN_SCADENZA", "DA_AGGIORNARE", "SCADUTO", "ANOMALIA", "MANCANTE"];
+const VOL_CRU_GIORNI = [30, 60, 90, 180];
+
+function volAggiungiGiorni(iso, n){
+  const d = new Date(iso + "T12:00:00");
+  d.setDate(d.getDate() + n);
+  return d.toLocaleDateString("sv-SE");
+}
+
+const VOL_CRU_FILTRI = { regola:"in regola", scaduti:"con corsi scaduti", mancanti:"con corsi mancanti" };
+
+// corsi su cui si misura "in regola": gli obbligatori, o tutti se nessuno è obbligatorio
+function volCruBase(){
+  const req = volRequisitiAttivi();
+  const obbl = req.filter(r => r.obbligatorio);
+  return obbl.length ? obbl : req;
+}
+function volCruValuta(v, base){
+  const e = { regola:true, scaduti:false, mancanti:false };
+  base.forEach(r => {
+    const st = volStatoReq(v.id, r.id);
+    if (st !== "VALIDO" && st !== "IN_SCADENZA") e.regola = false;
+    if (st === "MANCANTE" || st === "ANOMALIA") e.mancanti = true;
+    if (st === "SCADUTO" || st === "DA_AGGIORNARE") e.scaduti = true;
+  });
+  return e;
+}
+
+function volCalcolaCruscotto(lista, giorni){
+  const req = volRequisitiAttivi();
+  const obbl = req.filter(r => r.obbligatorio);
+  const baseReq = volCruBase();
+  const oggi = volOggiIso(), limite = volAggiungiGiorni(oggi, giorni);
+  const perReq = new Map(req.map(r => [r.id, Object.fromEntries(VOL_CRU_STATI.map(k => [k, 0]))]));
+  const perSez = new Map();
+  const scadenze = [];
+  const tot = { volontari:lista.length, regola:0, scaduti:0, mancanti:0, volScadenza:0 };
+  lista.forEach(v => {
+    let inScad = 0;
+    req.forEach(r => {
+      const s = _vol.stato.get(volChiave(v.id, r.id));
+      perReq.get(r.id)[s ? s.stato : "MANCANTE"]++;
+      if (s && s.data_scadenza && s.data_scadenza >= oggi && s.data_scadenza <= limite){ scadenze.push({ v, r, s }); inScad++; }
+    });
+    const { regola:ok, mancanti:manca, scaduti:scad } = volCruValuta(v, baseReq);
+    if (ok) tot.regola++;
+    if (manca) tot.mancanti++;
+    if (scad) tot.scaduti++;
+    if (inScad) tot.volScadenza++;
+    let z = perSez.get(v.sezione);
+    if (!z){ z = { sezione:v.sezione, regione:v.regione, ordine:v.ordine_sezione, tot:0, regola:0, scadenze:0, scaduti:0, mancanti:0 }; perSez.set(v.sezione, z); }
+    z.tot++; if (ok) z.regola++; if (manca) z.mancanti++; if (scad) z.scaduti++; z.scadenze += inScad;
+  });
+  scadenze.sort((a, b) => a.s.data_scadenza.localeCompare(b.s.data_scadenza) ||
+    String(a.v.cognome).localeCompare(String(b.v.cognome), "it"));
+  const sezioni = [...perSez.values()].sort((a, b) => (a.regola / a.tot - b.regola / b.tot) || (a.ordine - b.ordine));
+  return { req, soloObbligatori: obbl.length > 0, perReq, scadenze, sezioni, tot };
+}
+
+function volCruPct(n, tot){ return tot ? Math.round(n * 100 / tot) : 0; }
+function volCruClasse(pct){ return pct >= 90 ? "alto" : pct >= 50 ? "medio" : "basso"; }
+
+function volRenderCruscotto(box, lista){
+  const req = volRequisitiAttivi();
+  if (!req.length){
+    box.innerHTML = `<div class="storico-empty">Nessun corso o abilitazione definito.${volGestore() ? " Aggiungili da <b>Corsi e abilitazioni</b>." : ""}</div>`;
+    return;
+  }
+  if (!lista.length){ box.innerHTML = `<div class="storico-empty">Nessun volontario con questi filtri.</div>`; return; }
+  const g = _vol.cruGiorni;
+  const c = volCalcolaCruscotto(lista, g);
+  const t = c.tot;
+  const pReg = volCruPct(t.regola, t.volontari);
+  const quali = c.soloObbligatori ? "corsi obbligatori (*)" : "tutti i corsi";
+
+  const tessera = (num, titolo, sotto, classe, azione) => `
+    <button type="button" class="vol-cru-kpi ${classe}" ${azione ? `data-cru="${azione}"` : "disabled"}>
+      <span class="vol-cru-num">${num}</span><span class="vol-cru-tit">${titolo}</span><small>${sotto}</small>
+    </button>`;
+
+  const barre = c.req.map(r => {
+    const n = c.perReq.get(r.id);
+    const regola = n.VALIDO + n.IN_SCADENZA;
+    const pct = volCruPct(regola, t.volontari);
+    const seg = VOL_CRU_STATI.filter(k => n[k]).map(k =>
+      `<button type="button" class="vol-cru-seg ${k}" style="flex:${n[k]}" data-req="${r.id}" data-st="${k}"
+        title="${escapeHtml(r.nome)} – ${VOL_STATI_REQ[k]}: ${n[k]} (clic per vederli)">${volCruPct(n[k], t.volontari) >= 6 ? n[k] : ""}</button>`).join("");
+    return `<div class="vol-cru-barra-riga">
+      <div class="vol-cru-barra-nome" title="${escapeHtml(r.nome)}">${escapeHtml(r.nome)}${r.obbligatorio ? " *" : ""}</div>
+      <div class="vol-cru-barra">${seg}</div>
+      <div class="vol-cru-barra-pct ${volCruClasse(pct)}">${pct}%</div>
+    </div>`;
+  }).join("");
+
+  const MAX = 300;
+  const righeScad = c.scadenze.slice(0, MAX).map(({ v, r, s }) => {
+    const gg = giorniDaOggi(s.data_scadenza);
+    return `<tr data-cf="${escapeHtml(v.cf)}">
+      <td><b>${formatDataIt(s.data_scadenza)}</b></td>
+      <td class="vol-cru-gg ${gg <= 30 ? "vicino" : ""}">${gg === 0 ? "oggi" : `tra ${gg} gg`}</td>
+      <td>${escapeHtml(v.cognome)} ${escapeHtml(v.nome)}</td>
+      <td>${escapeHtml(v.sezione)}</td>
+      <td>${escapeHtml(r.nome)}</td>
+    </tr>`;
+  }).join("");
+
+  const righeSez = c.sezioni.map(z => {
+    const pct = volCruPct(z.regola, z.tot);
+    return `<tr data-sez="${escapeHtml(z.sezione)}">
+      <td class="vol-cru-sez">${escapeHtml(z.sezione)}<small>${escapeHtml(z.regione || "")}</small></td>
+      <td>${z.tot}</td>
+      <td><div class="vol-cru-mini"><span class="${volCruClasse(pct)}" style="width:${pct}%"></span></div><b class="${volCruClasse(pct)}">${pct}%</b></td>
+      <td>${z.scadenze || "—"}</td>
+      <td class="${z.scaduti ? "vol-cru-rosso" : ""}">${z.scaduti || "—"}</td>
+      <td class="${z.mancanti ? "vol-cru-grigio" : ""}">${z.mancanti || "—"}</td>
+    </tr>`;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="vol-cru-kpis">
+      ${tessera(t.volontari, "Volontari", "con i filtri attivi", "", "")}
+      ${tessera(`${pReg}%`, "In regola", `${t.regola} su ${t.volontari} · ${quali}`, "kpi-" + volCruClasse(pReg), "regola")}
+      ${tessera(c.scadenze.length, `In scadenza entro ${g} gg`, `${t.volScadenza} volontari · tutti i corsi`, c.scadenze.length ? "kpi-giallo" : "", "scadenze")}
+      ${tessera(t.scaduti, "Con corsi scaduti", `volontari · ${quali}`, t.scaduti ? "kpi-rosso" : "", "scaduti")}
+      ${tessera(t.mancanti, "Con corsi mancanti", `volontari · ${quali}`, t.mancanti ? "kpi-grigio" : "", "mancanti")}
+      ${volGestore() ? tessera(`<span id="vol-cru-validare">…</span>`, "Da validare", "date inviate dalle Sezioni", "", "validare") : ""}
+    </div>
+
+    <div class="vol-cru-griglia">
+      <section class="vol-cru-box">
+        <h3><i class="ti ti-chart-bar" aria-hidden="true"></i> Situazione per corso</h3>
+        <div class="vol-cru-barre">${barre}</div>
+        <p class="vol-legenda">${VOL_CRU_STATI.map(k => `<span class="vol-cru-leg ${k}"></span>${k === "ANOMALIA" ? "Anomalia" : VOL_STATI_REQ[k]}`).join(" · ")}<br>
+          Percentuale = in regola (valido o in scadenza). Clic su un colore per aprire l'elenco di quei volontari.</p>
+      </section>
+
+      <section class="vol-cru-box">
+        <h3><i class="ti ti-calendar-due" aria-hidden="true"></i> Prossime scadenze
+          <select id="vol-cru-giorni" aria-label="Periodo">${VOL_CRU_GIORNI.map(n => `<option value="${n}" ${n === g ? "selected" : ""}>entro ${n} giorni</option>`).join("")}</select>
+          <span class="vol-sp"></span>
+          ${c.scadenze.length ? `<button type="button" class="btn-add-mini" id="vol-cru-excel"><i class="ti ti-file-spreadsheet" aria-hidden="true"></i> Excel</button>` : ""}
+        </h3>
+        ${c.scadenze.length ? `
+        <div class="vol-cru-scroll">
+          <table class="vol-cru-tab vol-cru-click">
+            <thead><tr><th>Scadenza</th><th></th><th>Volontario</th><th>Sezione</th><th>Corso</th></tr></thead>
+            <tbody id="vol-cru-scad">${righeScad}</tbody>
+          </table>
+        </div>
+        ${c.scadenze.length > MAX ? `<p class="vol-legenda">Mostrate le prime ${MAX} su ${c.scadenze.length}: l'Excel le contiene tutte.</p>` : ""}
+        <p class="vol-legenda">Clic su una riga per aprire il volontario nell'Elenco.</p>`
+        : `<div class="storico-empty">Nessuna scadenza nei prossimi ${g} giorni.</div>`}
+      </section>
+    </div>
+
+    <section class="vol-cru-box">
+      <h3><i class="ti ti-building-community" aria-hidden="true"></i> Sezioni <small>dalla meno in regola</small></h3>
+      <div class="vol-cru-scroll vol-cru-scroll-alto">
+        <table class="vol-cru-tab vol-cru-click vol-cru-tsez">
+          <thead><tr><th>Sezione</th><th>Volontari</th><th>In regola</th><th>Scadenze ${g} gg</th><th>Con scaduti</th><th>Con mancanti</th></tr></thead>
+          <tbody id="vol-cru-sez">${righeSez}</tbody>
+        </table>
+      </div>
+      <p class="vol-legenda">"In regola" e i conteggi dei volontari valgono su ${quali}. Clic su una Sezione per aprire il suo elenco.</p>
+    </section>
+
+    ${volGestore() ? `
+    <div class="vol-cru-rapide">
+      <button type="button" class="btn-add-mini" id="vol-cru-richiesta"><i class="ti ti-send" aria-hidden="true"></i> Nuova richiesta a una Sezione</button>
+      <button type="button" class="btn-add-mini" id="vol-cru-riepilogo" style="background:var(--grigio-800);"><i class="ti ti-table" aria-hidden="true"></i> Riepilogo per Sezione</button>
+    </div>` : ""}`;
+
+  // ---- azioni
+  box.querySelectorAll("[data-cru]").forEach(b => b.addEventListener("click", () => {
+    const a = b.dataset.cru;
+    if (a === "validare") return volCruVaiVista("validare");
+    if (a === "scadenze") return document.getElementById("vol-cru-giorni")?.scrollIntoView({ behavior:"smooth", block:"center" });
+    volCruApriElenco({ cru:a });
+  }));
+  box.querySelectorAll(".vol-cru-seg").forEach(b => b.addEventListener("click", () =>
+    volCruApriElenco({ req:{ [b.dataset.req]: b.dataset.st } })));
+  document.getElementById("vol-cru-giorni").addEventListener("change", e => {
+    _vol.cruGiorni = Number(e.target.value);
+    volAggiornaVista();
+  });
+  const bx = document.getElementById("vol-cru-excel");
+  if (bx) bx.addEventListener("click", () => volCruEsportaScadenze(c.scadenze, g));
+  const ts = document.getElementById("vol-cru-scad");
+  if (ts) ts.addEventListener("click", e => {
+    const tr = e.target.closest("tr[data-cf]");
+    if (tr) volCruApriElenco({ q: tr.dataset.cf });
+  });
+  document.getElementById("vol-cru-sez").addEventListener("click", e => {
+    const tr = e.target.closest("tr[data-sez]");
+    if (tr) volCruApriElenco({ sezioni:[tr.dataset.sez] });
+  });
+  const brq = document.getElementById("vol-cru-richiesta");
+  if (brq) brq.addEventListener("click", volsApriNuovaRichiesta);
+  const brp = document.getElementById("vol-cru-riepilogo");
+  if (brp) brp.addEventListener("click", () => volCruVaiVista("riepilogo"));
+  if (volGestore()) volCruContaDaValidare();
+}
+
+async function volCruContaDaValidare(){
+  const { count, error } = await sb.from("vol_proposte").select("id", { count:"exact", head:true }).eq("stato", "IN_ATTESA");
+  const el = document.getElementById("vol-cru-validare");
+  if (!el) return;
+  el.textContent = error ? "—" : (count || 0);
+  const kpi = el.closest(".vol-cru-kpi");
+  if (kpi && count) kpi.classList.add("kpi-blu");
+}
+
+// Passa dal cruscotto all'Elenco con alcuni filtri in più (gli altri restano)
+function volCruApriElenco({ q, sezioni, req, cru }){
+  if (q !== undefined) _volFiltro.q = q;
+  if (cru) _volFiltro.cru = cru;
+  if (sezioni) _volFiltro.sezioni = sezioni;
+  if (req) _volFiltro.req = { ...req };
+  _vol.vista = "elenco";
+  volDisegnaPagina();
+  if (req){ const p = document.getElementById("vol-req-filtri"); if (p) p.hidden = false; }
+  document.getElementById("vol-vista")?.scrollIntoView({ behavior:"smooth", block:"start" });
+}
+function volCruVaiVista(vista){
+  _vol.vista = vista;
+  volDisegnaPagina();
+}
+
+function volCruEsportaScadenze(scadenze, giorni){
+  const intest = ["Scadenza", "Giorni", "Cognome", "Nome", "Codice fiscale", "Regione", "Sezione", "Corso", "Stato"];
+  const righe = scadenze.map(({ v, r, s }) => [formatDataIt(s.data_scadenza), giorniDaOggi(s.data_scadenza),
+    v.cognome, v.nome, v.cf, v.regione, v.sezione, r.nome, VOL_STATI_REQ[s.stato] || s.stato]);
+  const ws = XLSX.utils.aoa_to_sheet([intest, ...righe]);
+  ws["!cols"] = [12, 8, 18, 18, 18, 14, 18, 28, 14].map(wch => ({ wch }));
+  ws["!autofilter"] = { ref: XLSX.utils.encode_range({ s:{ r:0, c:0 }, e:{ r:righe.length, c:intest.length - 1 } }) };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Scadenze");
+  XLSX.writeFile(wb, `Scadenze_corsi_${giorni}gg_${volOggiIso()}.xlsx`);
+}
+
+/* ---------- Riquadro in Home (index.html → renderHome) ---------- */
+async function caricaBloccoFormazioneVolontari(){
+  const body = document.getElementById("body-formazione-volontari");
+  const badge = document.getElementById("badge-formazione-volontari");
+  if (!body) return;
+  attivaToggleCollapse("toggle-formazione-volontari", "body-formazione-volontari");
+  body.style.display = "block";
+  body.innerHTML = `<p class="vol-legenda">Caricamento…</p>`;
+  const errore = await volCaricaDati();
+  if (!document.getElementById("body-formazione-volontari")) return; // si è cambiata pagina
+  if (errore){ body.innerHTML = `<p style="color:var(--rosso);font-size:13px;">Errore: ${escapeHtml(errore)}</p>`; return; }
+  if (!volRequisitiAttivi().length || !_vol.volontari.length){
+    body.innerHTML = `<div class="empty-state">Nessun dato di formazione da mostrare.</div>`;
+    return;
+  }
+  // stessi criteri dell'apertura della pagina: volontari attivi, esclusi nascosti, tutte le Regioni
+  const lista = volFiltra(volFiltroIniziale());
+  const c = volCalcolaCruscotto(lista, 90);
+  const t = c.tot, pReg = volCruPct(t.regola, t.volontari);
+  if (badge){ badge.textContent = c.scadenze.length || ""; badge.style.display = c.scadenze.length ? "inline-block" : "none"; }
+  const quali = c.soloObbligatori ? "corsi obbligatori" : "tutti i corsi";
+  body.innerHTML = `
+    <div class="vol-cru-kpis vol-cru-home">
+      <div class="vol-cru-kpi"><span class="vol-cru-num">${t.volontari}</span><span class="vol-cru-tit">Volontari attivi</span></div>
+      <div class="vol-cru-kpi kpi-${volCruClasse(pReg)}"><span class="vol-cru-num">${pReg}%</span><span class="vol-cru-tit">In regola</span><small>${quali}</small></div>
+      <div class="vol-cru-kpi ${c.scadenze.length ? "kpi-giallo" : ""}"><span class="vol-cru-num">${c.scadenze.length}</span><span class="vol-cru-tit">In scadenza entro 90 gg</span><small>${t.volScadenza} volontari</small></div>
+      <div class="vol-cru-kpi ${t.scaduti ? "kpi-rosso" : ""}"><span class="vol-cru-num">${t.scaduti}</span><span class="vol-cru-tit">Con corsi scaduti</span><small>${quali}</small></div>
+    </div>
+    ${c.scadenze.length ? `<div class="section-title">Prime scadenze</div>
+    <div class="alert-list">${c.scadenze.slice(0, 5).map(({ v, r, s }) => {
+      const gg = giorniDaOggi(s.data_scadenza);
+      return `<div class="alert-row avvicinamento"><span class="dot"></span>
+        <span class="desc">${escapeHtml(v.cognome)} ${escapeHtml(v.nome)} (${escapeHtml(v.sezione)})</span>
+        <span class="tag">${escapeHtml(r.nome)}</span>
+        <span class="data">${formatDataIt(s.data_scadenza)} (${gg === 0 ? "oggi" : `in ${gg}gg`})</span></div>`;
+    }).join("")}</div>` : ""}
+    <div class="toolbar" style="justify-content:flex-end;margin-top:12px;">
+      <button class="btn-add" id="btn-apri-cruscotto-vol"><i class="ti ti-layout-dashboard" aria-hidden="true"></i> Apri il cruscotto</button>
+    </div>`;
+  document.getElementById("btn-apri-cruscotto-vol").addEventListener("click", () => {
+    _vol.vista = "cruscotto";
+    _volFiltro = volFiltroIniziale();
+    location.hash = "#/volontari";
+  });
 }
 
 /* ---------- Export Excel (vista filtrata) ---------- */
