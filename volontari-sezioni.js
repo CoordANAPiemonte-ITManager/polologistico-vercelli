@@ -241,7 +241,7 @@ function volsMailto(ric, link, email){
 function volsApriNuovaRichiesta(){
   const body = volsApriModal("Nuova richiesta alla Sezione", false);
   const attivi = new Map();
-  _vol.volontari.filter(v => v.stato === "ATTIVO").forEach(v => attivi.set(v.sezione, (attivi.get(v.sezione) || 0) + 1));
+  _vol.volontari.filter(v => v.stato === "ATTIVO" && !_vol.esclusi.has(v.id)).forEach(v => attivi.set(v.sezione, (attivi.get(v.sezione) || 0) + 1));
   const req = _vol.requisiti.filter(r => r.attivo);
   body.innerHTML = `
     <form id="vols-form-nuova">
@@ -349,7 +349,7 @@ async function volsApriDettaglio(ric){
 async function volsGeneraExcel(ric){
   const ExcelJS = await volsCaricaExcelJS();
   const req = volsRequisitiDi(ric);
-  const vols = _vol.volontari.filter(v => v.sezione === ric.sezione && v.stato === "ATTIVO")
+  const vols = _vol.volontari.filter(v => v.sezione === ric.sezione && v.stato === "ATTIVO" && !_vol.esclusi.has(v.id))
     .sort((a, b) => a.cognome.localeCompare(b.cognome, "it") || a.nome.localeCompare(b.nome, "it"));
 
   // colonne: chiave (riletta al caricamento), titolo, larghezza, modificabile, tipo
@@ -563,7 +563,7 @@ async function volsLeggiExcel(file, ric){
   if (!idx("id")){ alert("Il file è stato modificato nella struttura e non si può rileggere."); return; }
 
   const req = volsRequisitiDi(ric);
-  const ammessi = new Map(_vol.volontari.filter(v => v.sezione === ric.sezione && v.stato === "ATTIVO").map(v => [v.id, v]));
+  const ammessi = new Map(_vol.volontari.filter(v => v.sezione === ric.sezione && v.stato === "ATTIVO" && !_vol.esclusi.has(v.id)).map(v => [v.id, v]));
   const errori = [], cambi = [], note = [], avvisi = [];
   const righe = new Map(); // vid → { volontario_id, note, requisiti:[] }
 
@@ -573,6 +573,7 @@ async function volsLeggiExcel(file, ric){
     const nome = `${volsTestoCella(row.getCell(idx("cognome")))} ${volsTestoCella(row.getCell(idx("nome")))}`.trim();
     if (!vid && !nome) return;
     const v = ammessi.get(vid);
+    if (!v && _vol.esclusi.has(vid)){ avvisi.push(`${nome}: volontario escluso (vedi Note), riga ignorata.`); return; }
     if (!v){ errori.push(`Riga ${n} (${nome || "senza nome"}): volontario non riconosciuto o non più attivo nella Sezione.`); return; }
     const voce = { volontario_id: v.id, note:"", requisiti:[] };
     req.forEach(r => {

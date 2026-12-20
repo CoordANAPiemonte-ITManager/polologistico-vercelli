@@ -28,6 +28,7 @@ const VOL_STATI_REQ = {
   VALIDO:"Valido", IN_SCADENZA:"In scadenza", DA_AGGIORNARE:"Da aggiornare",
   SCADUTO:"Scaduto", ANOMALIA:"Anomalia (aggiornamento senza base)", MANCANTE:"Mancante"
 };
+const VOL_MOTIVI_NOTA = { DIMESSO:"Dimesso", DECEDUTO:"Deceduto", TRASFERITO:"Trasferito", SOSPESO:"Sospeso", NON_IDONEO:"Non idoneo", ALTRO:"Altro" };
 const VOL_ORIGINI = { MANUALE:"Manuale", SCUOLA:"Scuola di Formazione", SEZIONE_LINK:"Sezione (link)", SEZIONE_EXCEL:"Sezione (Excel)" };
 const VOL_COLONNE_STATO = "volontario_id, requisito_id, data_base, ultimo_aggiornamento, data, data_scadenza, origine, origine_base, origine_aggiornamento, stato, documento_path, edizione";
 const VOL_COLONNE_SELECT = "id, cf, cognome, nome, data_nascita, sesso, sezione, regione, ordine_sezione, gruppo, squadra, matricola_gisa, matricola_vola, stato, da_verificare, ultimo_import";
@@ -47,7 +48,7 @@ const VOL_CAMPI_IMPORT = [
 // Bookmarklet "Copia da PIA" (da non modificare: legge la tabella Schede Volontari del PIA)
 const VOL_BOOKMARKLET = String.raw`javascript:(()=>{const g=document.getElementById('gvCustomers');if(!g){alert('Apri PIA > Schede Volontari');return}if(document.querySelector('a[href*="Page$"]')&&!confirm('Ci sono altre pagine: imposta Righe = TUTTE e premi Filtra. Copiare comunque solo questa pagina?'))return;const out=['SEZIONE\tMAT_GISA\tMAT_VOLA\tCOGNOME_NOME\tCF\tGRUPPO\tSQUADRA\tOBSOLETO'];let n=0;[...g.rows].slice(1).forEach(r=>{if(r.cells.length<9)return;const c=[...r.cells].slice(1,9).map(x=>x.innerText.replace(/\s+/g,' ').trim());if(!/^[A-Z0-9]{16}$/i.test(c[4]))return;out.push(c.join('\t'));n++});navigator.clipboard.writeText(out.join('\n')).then(()=>alert(n+' volontari copiati. Incollali in Polo Logistico > Volontari > Importa da PIA'))})();`;
 
-let _vol = { volontari:[], perId:new Map(), sezioni:[], requisiti:[], stato:new Map(), vista:"elenco" };
+let _vol = { volontari:[], perId:new Map(), sezioni:[], requisiti:[], stato:new Map(), note:new Map(), esclusi:new Map(), vista:"elenco" };
 let _volFiltro = volFiltroIniziale();
 let _volOrdine = { col:"cognome", dir:1 };
 let _volImport = null;
@@ -55,7 +56,7 @@ let _volCatalogoCorsi = null;
 let _volListenerDocumento = false;
 
 function volFiltroIniziale(){
-  return { regioni:[...VOL_REGIONI], sezioni:[], etaDa:"", etaA:"", stato:"ATTIVO", daVerificare:false, q:"", req:{} };
+  return { regioni:[...VOL_REGIONI], sezioni:[], etaDa:"", etaA:"", stato:"ATTIVO", daVerificare:false, esclusi:false, q:"", req:{} };
 }
 
 /* ---------- Permessi (solo interfaccia: il vero controllo è la RLS) ---------- */
@@ -136,13 +137,14 @@ async function renderVolontari(){
 }
 
 async function volCaricaDati(){
-  const [rv, rs, rr, rst] = await Promise.all([
+  const [rv, rs, rr, rst, rn] = await Promise.all([
     caricaTutteLeRighe(() => sb.from("vol_volontari_v").select(VOL_COLONNE_SELECT)),
     sb.from("vol_sezioni").select("sezione, regione, ordine").order("ordine"),
     sb.from("vol_requisiti").select("*").order("ordine").order("id"),
     volCaricaPaginato(() => sb.from("vol_stato_requisiti")
       .select(VOL_COLONNE_STATO)
-      .order("volontario_id").order("requisito_id"))
+      .order("volontario_id").order("requisito_id")),
+    sb.rpc("vol_note_f", { p_volontario: null })
   ]);
   const err = rv.error || rs.error || rr.error || rst.error;
   if (err) return err.message;
@@ -151,6 +153,9 @@ async function volCaricaDati(){
   _vol.sezioni = rs.data || [];
   _vol.requisiti = rr.data || [];
   _vol.stato = new Map((rst.data || []).map(s => [volChiave(s.volontario_id, s.requisito_id), s]));
+  // note: se la funzione non c'è ancora (SQL v4 non eseguito) la pagina funziona lo stesso, senza note
+  if (rn.error) console.warn("Note volontari non disponibili:", rn.error.message);
+  volImpostaNote(rn.error ? [] : (rn.data || []));
   return null;
 }
 
@@ -181,6 +186,7 @@ function volDisegnaPagina(){
         ${Object.entries(VOL_STATI).map(([k, l]) => `<option value="${k}" ${_volFiltro.stato === k ? "selected" : ""}>${l}</option>`).join("")}
       </select>
       <label class="vol-check"><input type="checkbox" id="vol-dav" ${_volFiltro.daVerificare ? "checked" : ""}> Da verificare</label>
+      <label class="vol-check" title="Volontari con una nota che li esclude (dimessi, deceduti, sospesi…)"><input type="checkbox" id="vol-esclusi" ${_volFiltro.esclusi ? "checked" : ""}> Mostra esclusi${_vol.esclusi.size ? ` (${_vol.esclusi.size})` : ""}</label>
       ${req.length ? `<button type="button" class="btn-add" id="vol-btn-filtri-req" style="background:var(--grigio-800);"><i class="ti ti-filter" aria-hidden="true"></i> Corsi e abilitazioni${nReqFiltri ? ` (${nReqFiltri})` : ""}</button>` : ""}
       <button type="button" class="btn-add" id="vol-azzera" style="background:var(--grigio-600);">Azzera filtri</button>
     </div>
@@ -232,6 +238,7 @@ function volDisegnaPagina(){
   document.getElementById("vol-eta-a").addEventListener("input", e => { _volFiltro.etaA = e.target.value; volAggiornaVista(); });
   document.getElementById("vol-stato").addEventListener("change", e => { _volFiltro.stato = e.target.value; volAggiornaVista(); });
   document.getElementById("vol-dav").addEventListener("change", e => { _volFiltro.daVerificare = e.target.checked; volAggiornaVista(); });
+  document.getElementById("vol-esclusi").addEventListener("change", e => { _volFiltro.esclusi = e.target.checked; volAggiornaVista(); });
   document.getElementById("vol-azzera").addEventListener("click", () => { _volFiltro = volFiltroIniziale(); volDisegnaPagina(); });
   const btnFR = document.getElementById("vol-btn-filtri-req");
   if (btnFR) btnFR.addEventListener("click", () => {
@@ -335,6 +342,7 @@ function volFiltra(){
     if (sez.size && !sez.has(v.sezione)) return false;
     if (f.stato && v.stato !== f.stato) return false;
     if (f.daVerificare && !v.da_verificare) return false;
+    if (!f.esclusi && _vol.esclusi.has(v.id)) return false;
     if (da !== null && (v.eta === null || v.eta < da)) return false;
     if (a !== null && (v.eta === null || v.eta > a)) return false;
     if (q && !v._cerca.includes(q)) return false;
@@ -391,7 +399,8 @@ function volAggiornaVista(){
     return;
   }
   const lista = volFiltra();
-  if (conta) conta.textContent = `${lista.length} volontari visualizzati su ${_vol.volontari.length}`;
+  if (conta) conta.textContent = `${lista.length} volontari visualizzati su ${_vol.volontari.length}` +
+    (_vol.esclusi.size && !_volFiltro.esclusi ? ` · ${_vol.esclusi.size} esclusi nascosti` : "");
   if (_vol.vista === "riepilogo") box.innerHTML = volHtmlRiepilogo(lista);
   else volRenderTabella(box, volOrdina(lista));
 }
@@ -419,10 +428,11 @@ function volRenderTabella(box, lista){
   const freccia = k => _volOrdine.col === k ? (_volOrdine.dir === 1 ? " ▲" : " ▼") : "";
   const th = VOL_COLONNE.map(c =>
     `<th data-ord="${c.k}" class="${c.fisso ? "vol-f" + c.fisso : ""}">${c.label}${freccia(c.k)}</th>`).join("") +
+    `<th class="vol-th-note" title="Note ed esclusioni">Note</th>` +
     req.map(r => `<th data-ord="r${r.id}" class="vol-th-req" title="${escapeHtml(r.nome)}${r.obbligatorio ? " (obbligatorio)" : ""}${r.validita_mesi ? ` – vale ${r.validita_mesi} mesi` : ""}">${escapeHtml(r.nome)}${r.obbligatorio ? " *" : ""}${freccia("r" + r.id)}</th>`).join("");
 
   const righe = lista.map(v => `
-    <tr data-id="${v.id}">
+    <tr data-id="${v.id}" class="${_vol.esclusi.has(v.id) ? "vol-escluso" : ""}">
       <td class="vol-f1">${escapeHtml(v.cognome)}${v.da_verificare ? ` <i class="ti ti-alert-circle vol-dav" title="Separazione cognome/nome da verificare" aria-label="da verificare"></i>` : ""}</td>
       <td class="vol-f2">${escapeHtml(v.nome)}</td>
       <td class="vol-cf">${escapeHtml(v.cf)}</td>
@@ -431,6 +441,7 @@ function volRenderTabella(box, lista){
       <td>${v.data_nascita ? formatDataIt(v.data_nascita) : ""}</td>
       <td>${v.eta ?? ""}</td>
       <td><span class="vol-stato ${v.stato}">${VOL_STATI[v.stato] || v.stato}</span></td>
+      ${volHtmlCellaNote(v)}
       ${req.map(r => volHtmlCella(v, r)).join("")}
     </tr>`).join("");
 
@@ -438,7 +449,7 @@ function volRenderTabella(box, lista){
     <div class="vol-wrap">
       <table class="vol-tab">
         <thead><tr>${th}</tr></thead>
-        <tbody>${righe || `<tr><td colspan="${VOL_COLONNE.length + req.length}" class="storico-empty">Nessun volontario con questi filtri.</td></tr>`}</tbody>
+        <tbody>${righe || `<tr><td colspan="${VOL_COLONNE.length + 1 + req.length}" class="storico-empty">Nessun volontario con questi filtri.</td></tr>`}</tbody>
       </table>
     </div>
     <p class="vol-legenda">
@@ -446,6 +457,7 @@ function volRenderTabella(box, lista){
       <span class="vol-req DA_AGGIORNARE vol-leg"><i class="ti ti-refresh" aria-hidden="true"></i></span> da aggiornare ·
       <span class="vol-req SCADUTO vol-leg">✓</span> scaduto · <span class="vol-req ANOMALIA vol-leg">!</span> anomalia ·
       <span class="vol-req VALIDO vol-leg"><i class="ti ti-school" aria-hidden="true"></i></span> dalla Scuola di Formazione ·
+      <i class="ti ti-user-off vol-leg-escl" aria-hidden="true"></i> escluso (nota) ·
       clic su una cella per lo storico${volPuoModificare() ? " o per aggiungere una data" : ""}.
     </p>`;
   const wrap = box.querySelector(".vol-wrap");
@@ -461,6 +473,8 @@ function volRenderTabella(box, lista){
     volAggiornaVista();
   });
   box.querySelector("tbody").addEventListener("click", e => {
+    const tn = e.target.closest("td.vol-note");
+    if (tn){ volApriNote(tn.parentElement.dataset.id); return; }
     const td = e.target.closest("td.vol-req");
     if (!td) return;
     volApriPopover(td, td.parentElement.dataset.id, Number(td.dataset.r));
@@ -481,6 +495,150 @@ function volHtmlCella(v, r){
     s.origine === "SCUOLA" ? "Dalla Scuola di Formazione" : ""
   ].filter(Boolean).join("\n");
   return `<td class="vol-req ${s.stato}" data-r="${r.id}" title="${escapeHtml(titolo)}">${icona}</td>`;
+}
+
+/* ---------- Note ed esclusioni (vol_note_volontario) ---------- */
+function volOggiIso(){ return new Date().toLocaleDateString("sv-SE"); }
+
+// stessa regola di vol_escluso() nel database: nota aperta, che esclude, in corso oggi
+function volNotaEscludeOggi(n, oggi = volOggiIso()){
+  return n.esclude && !n.chiusa_at && n.dal <= oggi && (!n.al || n.al >= oggi);
+}
+
+function volImpostaNote(righe){
+  const oggi = volOggiIso();
+  _vol.note = new Map();
+  _vol.esclusi = new Map();
+  righe.forEach(n => {
+    if (!_vol.note.has(n.volontario_id)) _vol.note.set(n.volontario_id, []);
+    _vol.note.get(n.volontario_id).push(n);
+    if (volNotaEscludeOggi(n, oggi) && !_vol.esclusi.has(n.volontario_id)) _vol.esclusi.set(n.volontario_id, n);
+  });
+}
+
+function volNoteAperte(vid){ return (_vol.note.get(vid) || []).filter(n => !n.chiusa_at); }
+
+function volDescriviNota(n){
+  const periodo = n.al ? `dal ${formatDataIt(n.dal)} al ${formatDataIt(n.al)}` : `dal ${formatDataIt(n.dal)}`;
+  return `${VOL_MOTIVI_NOTA[n.motivo] || n.motivo} ${periodo}${n.nota ? " – " + n.nota : ""}`;
+}
+
+function volTestoNoteAperte(vid){ return volNoteAperte(vid).map(volDescriviNota).join(" | "); }
+
+function volHtmlCellaNote(v){
+  const aperte = volNoteAperte(v.id);
+  const escl = _vol.esclusi.get(v.id);
+  let icona = "";
+  if (escl) icona = `<i class="ti ti-user-off vol-nota-escl" aria-label="Escluso"></i>`;
+  else if (aperte.length) icona = `<i class="ti ti-note vol-nota-ic" aria-label="Note"></i>`;
+  else if ((_vol.note.get(v.id) || []).length) icona = `<i class="ti ti-note vol-nota-chiuse" aria-label="Solo note chiuse"></i>`;
+  else if (volPuoModificare()) icona = `<i class="ti ti-plus vol-nota-add" aria-label="Aggiungi nota"></i>`;
+  const titolo = aperte.length ? aperte.map(volDescriviNota).join("\n")
+    : (_vol.note.get(v.id) || []).length ? "Solo note chiuse (storico)" : (volPuoModificare() ? "Aggiungi una nota" : "");
+  return `<td class="vol-note" title="${escapeHtml(titolo)}">${icona}</td>`;
+}
+
+async function volRicaricaNote(){
+  const { data, error } = await sb.rpc("vol_note_f", { p_volontario: null });
+  if (error){ alert("Nota salvata, ma non riesco a ricaricare le note: " + error.message); return; }
+  volImpostaNote(data || []);
+}
+
+function volApriNote(vid){
+  const v = _vol.perId.get(vid);
+  if (!v) return;
+  volChiudiPopover();
+  chiudiModal();
+  const overlay = document.createElement("div");
+  overlay.id = "modal-overlay";
+  overlay.className = "modal-overlay";
+  overlay.innerHTML = `
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Note – ${escapeHtml(v.cognome)} ${escapeHtml(v.nome)}</h3>
+        <button class="modal-close" id="vol-note-chiudi">✕</button>
+      </div>
+      <div class="modal-body" id="vol-note-body"></div>
+    </div>`;
+  document.body.appendChild(overlay);
+  overlay.querySelector("#vol-note-chiudi").addEventListener("click", () => { chiudiModal(); volDisegnaPagina(); });
+  volRenderNote(v);
+}
+
+function volRenderNote(v){
+  const body = document.getElementById("vol-note-body");
+  if (!body) return;
+  const note = [...(_vol.note.get(v.id) || [])].sort((a, b) =>
+    (a.chiusa_at ? 1 : 0) - (b.chiusa_at ? 1 : 0) || String(b.created_at).localeCompare(String(a.created_at)));
+  const puo = volPuoModificare();
+  const oggi = volOggiIso();
+  const escl = _vol.esclusi.get(v.id);
+
+  body.innerHTML = `
+    <p class="vol-note-sub">${escapeHtml(v.sezione)} · ${escapeHtml(v.cf)} · stato PIA: <span class="vol-stato ${v.stato}">${VOL_STATI[v.stato] || v.stato}</span>
+      ${escl ? ` · <span class="vol-chip vol-chip-escl"><i class="ti ti-user-off" aria-hidden="true"></i> escluso</span>` : ""}</p>
+    ${note.length ? `<ul class="vol-storico vol-note-lista">${note.map(n => {
+      const inCorso = volNotaEscludeOggi(n, oggi);
+      const futura = n.esclude && !n.chiusa_at && n.dal > oggi;
+      const finita = n.esclude && !n.chiusa_at && n.al && n.al < oggi;
+      return `
+      <li class="${n.chiusa_at ? "annullato" : ""}">
+        <div><b>${escapeHtml(VOL_MOTIVI_NOTA[n.motivo] || n.motivo)}</b> · ${n.al ? `dal ${formatDataIt(n.dal)} al ${formatDataIt(n.al)}` : `dal ${formatDataIt(n.dal)}`}
+          ${inCorso ? `<span class="vol-chip vol-chip-escl">esclude</span>` : ""}
+          ${futura ? `<span class="vol-chip MANCANTE">esclude dal ${formatDataIt(n.dal)}</span>` : ""}
+          ${finita ? `<span class="vol-chip MANCANTE">periodo finito</span>` : ""}
+          ${!n.esclude ? `<span class="vol-chip MANCANTE">solo nota</span>` : ""}</div>
+        ${n.nota ? `<div class="vol-note-testo">${escapeHtml(n.nota)}</div>` : ""}
+        <div class="vol-pop-nota">Scritta da ${escapeHtml(n.creato_da || "—")} il ${formatDataIt(String(n.created_at).slice(0, 10))}</div>
+        ${n.chiusa_at ? `<div class="vol-pop-nota">Chiusa da ${escapeHtml(n.chiusa_da || "—")} il ${formatDataIt(String(n.chiusa_at).slice(0, 10))}: ${escapeHtml(n.motivo_chiusura || "")}</div>` : ""}
+        ${puo && !n.chiusa_at ? `<div class="vol-ev-az"><button type="button" class="row-del" data-chiudi-nota="${n.id}">Chiudi nota</button></div>` : ""}
+      </li>`; }).join("")}</ul>` : `<p class="vol-pop-nota">Nessuna nota per questo volontario.</p>`}
+    ${puo ? `
+      <form id="vol-note-form" class="vol-note-form">
+        <h4>Nuova nota</h4>
+        <div class="vol-note-griglia">
+          <div class="form-field"><label>Motivo *</label>
+            <select name="motivo" required>${Object.entries(VOL_MOTIVI_NOTA).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+          <div class="form-field"><label>Dal *</label><input type="date" name="dal" required value="${oggi}" min="1950-01-01"></div>
+          <div class="form-field"><label>Al (facoltativo)</label><input type="date" name="al" min="1950-01-01"></div>
+        </div>
+        <div class="form-field"><label>Nota</label><textarea name="nota" maxlength="1000" rows="3" placeholder="Dettagli (es. dimissioni comunicate dalla Sezione il …)"></textarea></div>
+        <label class="vol-check"><input type="checkbox" name="esclude" checked> Escludi il volontario da elenco, riepilogo, Excel e richieste alle Sezioni</label>
+        <div class="vol-pop-az">
+          <button type="submit" class="btn-save">Salva nota</button>
+        </div>
+      </form>` : ""}
+    <p class="vol-pop-nota">Le note non si cancellano: si chiudono e restano nello storico. Lo stato PIA non cambia: arriva sempre dall'importazione.</p>`;
+
+  body.querySelectorAll("[data-chiudi-nota]").forEach(b => b.addEventListener("click", async () => {
+    const motivo = prompt("Motivo della chiusura (la nota resta nello storico come chiusa):");
+    if (!motivo || !motivo.trim()) return;
+    b.disabled = true;
+    const { error } = await sb.rpc("vol_nota_chiudi", { p_id: Number(b.dataset.chiudiNota), p_motivo: motivo.trim() });
+    if (error){ b.disabled = false; alert("Errore: " + error.message); return; }
+    await volRicaricaNote();
+    volRenderNote(v);
+  }));
+
+  const f = body.querySelector("#vol-note-form");
+  if (!f) return;
+  f.motivo.addEventListener("change", () => { f.esclude.checked = f.motivo.value !== "ALTRO"; });
+  f.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const dal = f.dal.value, al = f.al.value || null;
+    if (!dal){ alert("Indica la data di inizio."); return; }
+    if (al && al < dal){ alert("La data di fine non può essere prima di quella di inizio."); return; }
+    if (f.motivo.value === "ALTRO" && !f.nota.value.trim()){ alert("Con il motivo \"Altro\" scrivi una nota."); return; }
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const { error } = await sb.from("vol_note_volontario").insert({
+      volontario_id: v.id, motivo: f.motivo.value, nota: f.nota.value.trim() || null,
+      esclude: f.esclude.checked, dal, al
+    });
+    if (error){ btn.disabled = false; alert("Errore: " + error.message); return; }
+    await volRicaricaNote();
+    volRenderNote(v);
+  });
 }
 
 /* ---------- Popover spunta ---------- */
@@ -670,7 +828,7 @@ function volEsportaExcel(){
   const lista = volOrdina(volFiltra());
   if (!lista.length){ alert("Nessun volontario da esportare con questi filtri."); return; }
   const req = volRequisitiAttivi();
-  const intest = ["Cognome","Nome","Codice fiscale","Regione","Sezione","Squadra","Data nascita","Età","Stato"];
+  const intest = ["Cognome","Nome","Codice fiscale","Regione","Sezione","Squadra","Data nascita","Età","Stato","Note"];
   req.forEach(r => {
     if (r.prevede_aggiornamento) intest.push(`${r.nome} – Base`, `${r.nome} – Ult. aggiornamento`, `${r.nome} – Scadenza`, `${r.nome} – Stato`);
     else intest.push(r.nome);
@@ -678,7 +836,7 @@ function volEsportaExcel(){
   const d = x => x ? formatDataIt(x) : "";
   const righe = lista.map(v => {
     const riga = [v.cognome, v.nome, v.cf, v.regione, v.sezione, v.squadra || "",
-      d(v.data_nascita), v.eta ?? "", VOL_STATI[v.stato] || v.stato];
+      d(v.data_nascita), v.eta ?? "", VOL_STATI[v.stato] || v.stato, volTestoNoteAperte(v.id)];
     req.forEach(r => {
       const s = _vol.stato.get(volChiave(v.id, r.id));
       if (r.prevede_aggiornamento){

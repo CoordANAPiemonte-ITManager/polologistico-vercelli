@@ -899,6 +899,24 @@ button.pe-lib-card:hover,button.pe-lib-card:focus-visible{border-color:var(--blu
 .vol-stato.ATTIVO{background:var(--verde-bg);color:var(--verde);}
 .vol-stato.NON_IN_PIA{background:var(--giallo-bg);color:var(--giallo);}
 .vol-stato.DIMESSO{background:var(--grigio-200);color:var(--grigio-600);}
+/* Note ed esclusioni volontari */
+.vol-th-note{text-align:center;}
+td.vol-note{text-align:center;cursor:pointer;font-size:16px;}
+td.vol-note:hover{background:var(--grigio-100);}
+.vol-nota-escl,.vol-leg-escl{color:var(--rosso);}
+.vol-nota-ic{color:var(--blu-700);}
+.vol-nota-chiuse{color:var(--grigio-400);}
+.vol-nota-add{color:var(--grigio-400,#b5b5b5);font-size:13px;}
+tr.vol-escluso td{color:var(--grigio-600);}
+tr.vol-escluso td.vol-f1,tr.vol-escluso td.vol-f2{text-decoration:line-through;text-decoration-color:var(--rosso);}
+.vol-chip.vol-chip-escl{background:var(--rosso-bg);color:var(--rosso);}
+.vol-note-sub{font-size:13px;color:var(--grigio-800);margin:0 0 10px;}
+.vol-note-lista{margin-bottom:12px;}
+.vol-note-testo{font-size:13px;margin-top:4px;white-space:pre-wrap;}
+.vol-note-form{border-top:1px solid var(--grigio-200);padding-top:10px;margin-top:6px;}
+.vol-note-form h4{margin:0 0 8px;font-size:14px;}
+.vol-note-griglia{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
+@media (max-width:600px){.vol-note-griglia{grid-template-columns:1fr;}}
 
 .vol-tab td.vol-req{text-align:center;cursor:pointer;min-width:44px;font-weight:700;}
 .vol-tab td.vol-req:hover{outline:2px solid var(--blu-300);outline-offset:-2px;}
