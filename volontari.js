@@ -964,13 +964,16 @@ function volCruBase(){
   const obbl = req.filter(r => r.obbligatorio || r.solo_capisquadra);
   return obbl.some(r => r.obbligatorio) ? obbl : req;
 }
+// "mancanti" = senza nessuna data su un corso obbligatorio per tutti (4 ore, 12 ore):
+// il Capisquadra e i corsi non obbligatori non contano
 function volCruValuta(v, base){
   const e = { regola:true, scaduti:false, mancanti:false };
+  const soloObbl = base.some(r => r.obbligatorio);
   base.forEach(r => {
     if (!volReqVale(v, r)) return;
     const st = volStatoReq(v.id, r.id);
     if (st !== "VALIDO" && st !== "IN_SCADENZA") e.regola = false;
-    if (st === "MANCANTE" || st === "ANOMALIA") e.mancanti = true;
+    if (st === "MANCANTE" && (!soloObbl || r.obbligatorio)) e.mancanti = true;
     if (st === "SCADUTO" || st === "DA_AGGIORNARE") e.scaduti = true;
   });
   return e;
@@ -1078,7 +1081,13 @@ function volRenderCruscotto(box, lista){
       ${tessera(`${pReg}%`, "In regola", `${t.regola} su ${t.volontari} · ${quali}`, "kpi-" + volCruClasse(pReg), "regola")}
       ${tessera(c.scadenze.length, `In scadenza entro ${g} gg`, `${t.volScadenza} volontari · tutti i corsi`, c.scadenze.length ? "kpi-giallo" : "", "scadenze")}
       ${tessera(t.scaduti, "Con corsi scaduti", `volontari · ${quali}`, t.scaduti ? "kpi-rosso" : "", "scaduti")}
-      ${tessera(t.mancanti, "Con corsi mancanti", `volontari · ${quali}`, t.mancanti ? "kpi-grigio" : "", "mancanti")}
+      ${c.soloObbligatori
+        // un riquadro per ogni corso obbligatorio per tutti: chi non ha nessuna data
+        ? c.req.filter(r => r.obbligatorio).map(r => {
+            const n = c.perReq.get(r.id).MANCANTE;
+            return tessera(n, `Senza ${escapeHtml(r.nome)}`, "volontari senza nessuna data", n ? "kpi-grigio" : "", "manca-" + r.id);
+          }).join("")
+        : tessera(t.mancanti, "Con corsi mancanti", `volontari · ${quali}`, t.mancanti ? "kpi-grigio" : "", "mancanti")}
       ${volGestore() ? tessera(`<span id="vol-cru-validare">…</span>`, "Da validare", "date inviate dalle Sezioni", "", "validare") : ""}
     </div>
 
@@ -1117,7 +1126,7 @@ function volRenderCruscotto(box, lista){
           <tbody id="vol-cru-sez">${righeSez}</tbody>
         </table>
       </div>
-      <p class="vol-legenda">"In regola" e i conteggi dei volontari valgono su ${quali}. Clic su una Sezione per aprire il suo elenco.</p>
+      <p class="vol-legenda">"In regola" e i conteggi dei volontari valgono su ${quali}.${c.soloObbligatori ? ` "Con mancanti" = senza nessuna data su ${escapeHtml(c.req.filter(r => r.obbligatorio).map(r => r.nome).join(" o "))}.` : ""} Clic su una Sezione per aprire il suo elenco.</p>
     </section>
 
     ${volGestore() ? `
@@ -1131,6 +1140,7 @@ function volRenderCruscotto(box, lista){
     const a = b.dataset.cru;
     if (a === "validare") return volCruVaiVista("validare");
     if (a === "scadenze") return document.getElementById("vol-cru-giorni")?.scrollIntoView({ behavior:"smooth", block:"center" });
+    if (a.startsWith("manca-")) return volCruApriElenco({ req:{ [a.slice(6)]: "MANCANTE" } });
     volCruApriElenco({ cru:a });
   }));
   box.querySelectorAll(".vol-cru-seg").forEach(b => b.addEventListener("click", () => {
