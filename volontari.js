@@ -10,7 +10,10 @@
    (VALIDO / IN_SCADENZA / DA_AGGIORNARE / SCADUTO / ANOMALIA; nessuna riga =
    MANCANTE), RPC vol_eventi_f (storico con gli eventi della Scuola),
    vol_import_log; import tramite RPC vol_importa.
-   SQL: sql/volontari_schema.sql + sql/volontari_v2.sql.
+   SQL: sql/volontari_schema.sql + sql/volontari_v2.sql … v5.
+   Capisquadra (v5): vol_capisquadra (incarico aperto = caposquadra, mai
+   cancellato: si chiude con vol_caposquadra_chiudi) e vol_requisiti.
+   solo_capisquadra (corso obbligatorio solo per loro: volReqVale).
    Richieste alle Sezioni e validazione: volontari-sezioni.js.
    L'anagrafica è in sola lettura: cambia solo con "Importa da PIA".
    I dati si caricano una volta; filtri, ordinamento e riepilogo sono locali.
@@ -48,7 +51,8 @@ const VOL_CAMPI_IMPORT = [
 // Bookmarklet "Copia da PIA" (da non modificare: legge la tabella Schede Volontari del PIA)
 const VOL_BOOKMARKLET = String.raw`javascript:(()=>{const g=document.getElementById('gvCustomers');if(!g){alert('Apri PIA > Schede Volontari');return}if(document.querySelector('a[href*="Page$"]')&&!confirm('Ci sono altre pagine: imposta Righe = TUTTE e premi Filtra. Copiare comunque solo questa pagina?'))return;const out=['SEZIONE\tMAT_GISA\tMAT_VOLA\tCOGNOME_NOME\tCF\tGRUPPO\tSQUADRA\tOBSOLETO'];let n=0;[...g.rows].slice(1).forEach(r=>{if(r.cells.length<9)return;const c=[...r.cells].slice(1,9).map(x=>x.innerText.replace(/\s+/g,' ').trim());if(!/^[A-Z0-9]{16}$/i.test(c[4]))return;out.push(c.join('\t'));n++});navigator.clipboard.writeText(out.join('\n')).then(()=>alert(n+' volontari copiati. Incollali in Polo Logistico > Volontari > Importa da PIA'))})();`;
 
-let _vol = { volontari:[], perId:new Map(), sezioni:[], requisiti:[], stato:new Map(), note:new Map(), esclusi:new Map(), vista:"cruscotto", cruGiorni:90 };
+let _vol = { volontari:[], perId:new Map(), sezioni:[], requisiti:[], stato:new Map(), note:new Map(), esclusi:new Map(),
+  capi:new Map(), capiStorico:new Map(), capiDisponibili:false, vista:"cruscotto", cruGiorni:90 };
 let _volFiltro = volFiltroIniziale();
 let _volOrdine = { col:"cognome", dir:1 };
 let _volImport = null;
@@ -56,7 +60,7 @@ let _volCatalogoCorsi = null;
 let _volListenerDocumento = false;
 
 function volFiltroIniziale(){
-  return { regioni:[...VOL_REGIONI], sezioni:[], etaDa:"", etaA:"", stato:"ATTIVO", daVerificare:false, esclusi:false, q:"", req:{}, cru:"" };
+  return { regioni:[...VOL_REGIONI], sezioni:[], etaDa:"", etaA:"", stato:"ATTIVO", daVerificare:false, esclusi:false, soloCapi:false, q:"", req:{}, cru:"" };
 }
 
 /* ---------- Permessi (solo interfaccia: il vero controllo è la RLS) ---------- */
@@ -81,6 +85,12 @@ function volEta(dataIso){
 function volChiave(vid, rid){ return vid + "|" + rid; }
 function volRequisitiAttivi(){ return _vol.requisiti.filter(r => r.attivo); }
 function volStatoReq(vid, rid){ const s = _vol.stato.get(volChiave(vid, rid)); return s ? s.stato : "MANCANTE"; }
+function volCaposquadra(vid){ return _vol.capi.has(vid); }
+// segno accanto al nome del corso: * = obbligatorio per tutti, (CS) = obbligatorio per i capisquadra
+function volSegnoObbl(r){ return r.solo_capisquadra ? " (CS)" : r.obbligatorio ? " *" : ""; }
+function volTitoloObbl(r){ return r.solo_capisquadra ? " (obbligatorio per i capisquadra)" : r.obbligatorio ? " (obbligatorio)" : ""; }
+// il corso conta per quel volontario? (i corsi "solo capisquadra" valgono solo per i capisquadra)
+function volReqVale(v, r){ return !r.solo_capisquadra || volCaposquadra(v.id); }
 
 // Carica a blocchi di 1000 righe una query già ordinata (per le viste senza colonna id)
 async function volCaricaPaginato(creaQuery){
@@ -137,14 +147,15 @@ async function renderVolontari(){
 }
 
 async function volCaricaDati(){
-  const [rv, rs, rr, rst, rn] = await Promise.all([
+  const [rv, rs, rr, rst, rn, rc] = await Promise.all([
     caricaTutteLeRighe(() => sb.from("vol_volontari_v").select(VOL_COLONNE_SELECT)),
     sb.from("vol_sezioni").select("sezione, regione, ordine").order("ordine"),
     sb.from("vol_requisiti").select("*").order("ordine").order("id"),
     volCaricaPaginato(() => sb.from("vol_stato_requisiti")
       .select(VOL_COLONNE_STATO)
       .order("volontario_id").order("requisito_id")),
-    sb.rpc("vol_note_f", { p_volontario: null })
+    sb.rpc("vol_note_f", { p_volontario: null }),
+    volCaricaCapisquadra()
   ]);
   const err = rv.error || rs.error || rr.error || rst.error;
   if (err) return err.message;
@@ -156,7 +167,32 @@ async function volCaricaDati(){
   // note: se la funzione non c'è ancora (SQL v4 non eseguito) la pagina funziona lo stesso, senza note
   if (rn.error) console.warn("Note volontari non disponibili:", rn.error.message);
   volImpostaNote(rn.error ? [] : (rn.data || []));
+  // capisquadra: idem (SQL v5 non eseguito = nessun caposquadra)
+  if (rc.error) console.warn("Capisquadra non disponibili:", rc.error.message);
+  volImpostaCapisquadra(rc.error ? null : (rc.data || []));
   return null;
+}
+
+/* ---------- Capisquadra (vol_capisquadra) ---------- */
+function volCaricaCapisquadra(){
+  return volCaricaPaginato(() => sb.from("vol_capisquadra")
+    .select("id, volontario_id, dal, nota, created_at, chiuso_at, motivo_chiusura")
+    .order("id"));
+}
+function volImpostaCapisquadra(righe){
+  _vol.capiDisponibili = righe !== null;
+  _vol.capi = new Map();
+  _vol.capiStorico = new Map();
+  (righe || []).forEach(c => {
+    if (!_vol.capiStorico.has(c.volontario_id)) _vol.capiStorico.set(c.volontario_id, []);
+    _vol.capiStorico.get(c.volontario_id).push(c);
+    if (!c.chiuso_at) _vol.capi.set(c.volontario_id, c);
+  });
+}
+async function volRicaricaCapisquadra(){
+  const { data, error } = await volCaricaCapisquadra();
+  if (error){ alert("Salvato, ma non riesco a ricaricare i capisquadra: " + error.message); return; }
+  volImpostaCapisquadra(data || []);
 }
 
 function volPreparaVolontario(v){
@@ -186,6 +222,7 @@ function volDisegnaPagina(){
         ${Object.entries(VOL_STATI).map(([k, l]) => `<option value="${k}" ${_volFiltro.stato === k ? "selected" : ""}>${l}</option>`).join("")}
       </select>
       <label class="vol-check"><input type="checkbox" id="vol-dav" ${_volFiltro.daVerificare ? "checked" : ""}> Da verificare</label>
+      ${_vol.capiDisponibili ? `<label class="vol-check" title="Solo i volontari segnati come caposquadra"><input type="checkbox" id="vol-capi" ${_volFiltro.soloCapi ? "checked" : ""}> Solo capisquadra${_vol.capi.size ? ` (${_vol.capi.size})` : ""}</label>` : ""}
       <label class="vol-check" title="Volontari con una nota che li esclude (dimessi, deceduti, sospesi…)"><input type="checkbox" id="vol-esclusi" ${_volFiltro.esclusi ? "checked" : ""}> Mostra esclusi${_vol.esclusi.size ? ` (${_vol.esclusi.size})` : ""}</label>
       ${req.length ? `<button type="button" class="btn-add" id="vol-btn-filtri-req" style="background:var(--grigio-800);"><i class="ti ti-filter" aria-hidden="true"></i> Corsi e abilitazioni${nReqFiltri ? ` (${nReqFiltri})` : ""}</button>` : ""}
       <button type="button" class="btn-add" id="vol-azzera" style="background:var(--grigio-600);">Azzera filtri</button>
@@ -240,6 +277,8 @@ function volDisegnaPagina(){
   document.getElementById("vol-stato").addEventListener("change", e => { _volFiltro.stato = e.target.value; volAggiornaVista(); });
   document.getElementById("vol-dav").addEventListener("change", e => { _volFiltro.daVerificare = e.target.checked; volAggiornaVista(); });
   document.getElementById("vol-esclusi").addEventListener("change", e => { _volFiltro.esclusi = e.target.checked; volAggiornaVista(); });
+  const capiCb = document.getElementById("vol-capi");
+  if (capiCb) capiCb.addEventListener("change", e => { _volFiltro.soloCapi = e.target.checked; volAggiornaVista(); });
   document.getElementById("vol-azzera").addEventListener("click", () => { _volFiltro = volFiltroIniziale(); volDisegnaPagina(); });
   const btnFR = document.getElementById("vol-btn-filtri-req");
   if (btnFR) btnFR.addEventListener("click", () => {
@@ -344,6 +383,7 @@ function volFiltra(f = _volFiltro){
     if (f.stato && v.stato !== f.stato) return false;
     if (f.daVerificare && !v.da_verificare) return false;
     if (!f.esclusi && _vol.esclusi.has(v.id)) return false;
+    if (f.soloCapi && !volCaposquadra(v.id)) return false;
     if (da !== null && (v.eta === null || v.eta < da)) return false;
     if (a !== null && (v.eta === null || v.eta > a)) return false;
     if (q && !v._cerca.includes(q)) return false;
@@ -444,12 +484,12 @@ function volRenderTabella(box, lista){
   const freccia = k => _volOrdine.col === k ? (_volOrdine.dir === 1 ? " ▲" : " ▼") : "";
   const th = VOL_COLONNE.map(c =>
     `<th data-ord="${c.k}" class="${c.fisso ? "vol-f" + c.fisso : ""}">${c.label}${freccia(c.k)}</th>`).join("") +
-    `<th class="vol-th-note" title="Note ed esclusioni">Note</th>` +
-    req.map(r => `<th data-ord="r${r.id}" class="vol-th-req" title="${escapeHtml(r.nome)}${r.obbligatorio ? " (obbligatorio)" : ""}${r.validita_mesi ? ` – vale ${r.validita_mesi} mesi` : ""}">${escapeHtml(r.nome)}${r.obbligatorio ? " *" : ""}${freccia("r" + r.id)}</th>`).join("");
+    `<th class="vol-th-note" title="Note ed esclusioni${_vol.capiDisponibili ? ", caposquadra" : ""}">Note</th>` +
+    req.map(r => `<th data-ord="r${r.id}" class="vol-th-req" title="${escapeHtml(r.nome)}${volTitoloObbl(r)}${r.validita_mesi ? ` – vale ${r.validita_mesi} mesi` : ""}">${escapeHtml(r.nome)}${volSegnoObbl(r)}${freccia("r" + r.id)}</th>`).join("");
 
   const righe = lista.map(v => `
     <tr data-id="${v.id}" class="${_vol.esclusi.has(v.id) ? "vol-escluso" : ""}">
-      <td class="vol-f1">${escapeHtml(v.cognome)}${v.da_verificare ? ` <i class="ti ti-alert-circle vol-dav" title="Separazione cognome/nome da verificare" aria-label="da verificare"></i>` : ""}</td>
+      <td class="vol-f1">${escapeHtml(v.cognome)}${volCaposquadra(v.id) ? ` <span class="vol-cs" title="Caposquadra dal ${formatDataIt(_vol.capi.get(v.id).dal)} – clic per i dettagli">CS</span>` : ""}${v.da_verificare ? ` <i class="ti ti-alert-circle vol-dav" title="Separazione cognome/nome da verificare" aria-label="da verificare"></i>` : ""}</td>
       <td class="vol-f2">${escapeHtml(v.nome)}</td>
       <td class="vol-cf">${escapeHtml(v.cf)}</td>
       <td>${escapeHtml(v.regione)}</td>
@@ -474,6 +514,7 @@ function volRenderTabella(box, lista){
       <span class="vol-req SCADUTO vol-leg">✓</span> scaduto · <span class="vol-req ANOMALIA vol-leg">!</span> anomalia ·
       <span class="vol-req VALIDO vol-leg"><i class="ti ti-school" aria-hidden="true"></i></span> dalla Scuola di Formazione ·
       <i class="ti ti-user-off vol-leg-escl" aria-hidden="true"></i> escluso (nota) ·
+      ${_vol.capiDisponibili ? `<span class="vol-cs">CS</span> caposquadra · * obbligatorio per tutti · (CS) obbligatorio per i capisquadra ·` : ""}
       clic su una cella per lo storico${volPuoModificare() ? " o per aggiungere una data" : ""}.
     </p>`;
   const wrap = box.querySelector(".vol-wrap");
@@ -489,8 +530,8 @@ function volRenderTabella(box, lista){
     volAggiornaVista();
   });
   box.querySelector("tbody").addEventListener("click", e => {
-    const tn = e.target.closest("td.vol-note");
-    if (tn){ volApriNote(tn.parentElement.dataset.id); return; }
+    const tn = e.target.closest("td.vol-note, .vol-cs");
+    if (tn){ volApriNote(tn.closest("tr").dataset.id); return; }
     const td = e.target.closest("td.vol-req");
     if (!td) return;
     volApriPopover(td, td.parentElement.dataset.id, Number(td.dataset.r));
@@ -571,7 +612,7 @@ function volApriNote(vid){
   overlay.innerHTML = `
     <div class="modal-box">
       <div class="modal-head">
-        <h3>Note – ${escapeHtml(v.cognome)} ${escapeHtml(v.nome)}</h3>
+        <h3>${_vol.capiDisponibili ? "Caposquadra e note" : "Note"} – ${escapeHtml(v.cognome)} ${escapeHtml(v.nome)}</h3>
         <button class="modal-close" id="vol-note-chiudi">✕</button>
       </div>
       <div class="modal-body" id="vol-note-body"></div>
@@ -593,6 +634,8 @@ function volRenderNote(v){
   body.innerHTML = `
     <p class="vol-note-sub">${escapeHtml(v.sezione)} · ${escapeHtml(v.cf)} · stato PIA: <span class="vol-stato ${v.stato}">${VOL_STATI[v.stato] || v.stato}</span>
       ${escl ? ` · <span class="vol-chip vol-chip-escl"><i class="ti ti-user-off" aria-hidden="true"></i> escluso</span>` : ""}</p>
+    ${volHtmlCaposquadra(v, puo, oggi)}
+    <h4 class="vol-note-tit">Note</h4>
     ${note.length ? `<ul class="vol-storico vol-note-lista">${note.map(n => {
       const inCorso = volNotaEscludeOggi(n, oggi);
       const futura = n.esclude && !n.chiusa_at && n.dal > oggi;
@@ -636,6 +679,8 @@ function volRenderNote(v){
     volRenderNote(v);
   }));
 
+  volAttaccaCaposquadra(body, v);
+
   const f = body.querySelector("#vol-note-form");
   if (!f) return;
   f.motivo.addEventListener("change", () => { f.esclude.checked = f.motivo.value !== "ALTRO"; });
@@ -653,6 +698,57 @@ function volRenderNote(v){
     });
     if (error){ btn.disabled = false; alert("Errore: " + error.message); return; }
     await volRicaricaNote();
+    volRenderNote(v);
+  });
+}
+
+/* ---------- Caposquadra (nella finestra Note del volontario) ---------- */
+function volHtmlCaposquadra(v, puo, oggi){
+  if (!_vol.capiDisponibili) return "";
+  const aperto = _vol.capi.get(v.id);
+  const chiusi = (_vol.capiStorico.get(v.id) || []).filter(c => c.chiuso_at)
+    .sort((a, b) => String(b.chiuso_at).localeCompare(String(a.chiuso_at)));
+  const corsi = volRequisitiAttivi().filter(r => r.solo_capisquadra).map(r => r.nome).join(", ");
+  return `
+    <div class="vol-cs-box">
+      <h4 class="vol-note-tit">Caposquadra</h4>
+      ${aperto ? `
+        <p><span class="vol-cs">CS</span> <b>Caposquadra</b> dal ${formatDataIt(aperto.dal)}${aperto.nota ? ` – ${escapeHtml(aperto.nota)}` : ""}
+          ${puo ? ` <button type="button" class="row-del" data-chiudi-cs="${aperto.id}">Non è più caposquadra</button>` : ""}</p>`
+      : `<p class="vol-pop-nota" style="margin-top:0;">Non è caposquadra.</p>
+        ${puo ? `
+        <form id="vol-cs-form" class="vol-cs-form">
+          <div class="form-field"><label>Caposquadra dal *</label><input type="date" name="dal" required value="${oggi}" min="1950-01-01" max="${oggi}"></div>
+          <div class="form-field"><label>Nota</label><input name="nota" maxlength="500" placeholder="Facoltativa (es. squadra)"></div>
+          <button type="submit" class="btn-save">Segna come caposquadra</button>
+        </form>` : ""}`}
+      ${corsi ? `<p class="vol-pop-nota">Per i capisquadra è obbligatorio anche: ${escapeHtml(corsi)}.</p>` : ""}
+      ${chiusi.length ? `<ul class="vol-storico vol-note-lista">${chiusi.map(c => `
+        <li class="annullato"><div>Caposquadra dal ${formatDataIt(c.dal)} · chiuso il ${formatDataIt(String(c.chiuso_at).slice(0, 10))}</div>
+          ${c.motivo_chiusura ? `<div class="vol-pop-nota">${escapeHtml(c.motivo_chiusura)}</div>` : ""}</li>`).join("")}</ul>` : ""}
+    </div>`;
+}
+
+function volAttaccaCaposquadra(body, v){
+  const bc = body.querySelector("[data-chiudi-cs]");
+  if (bc) bc.addEventListener("click", async () => {
+    const motivo = prompt("Motivo (es. lascia l'incarico dal …). L'incarico resta nello storico:");
+    if (!motivo || !motivo.trim()) return;
+    bc.disabled = true;
+    const { error } = await sb.rpc("vol_caposquadra_chiudi", { p_id: Number(bc.dataset.chiudiCs), p_motivo: motivo.trim() });
+    if (error){ bc.disabled = false; alert("Errore: " + error.message); return; }
+    await volRicaricaCapisquadra();
+    volRenderNote(v);
+  });
+  const f = body.querySelector("#vol-cs-form");
+  if (f) f.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    if (!f.dal.value || f.dal.value > volOggiIso()){ alert("Indica una data valida, non nel futuro."); return; }
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const { error } = await sb.from("vol_capisquadra").insert({ volontario_id: v.id, dal: f.dal.value, nota: f.nota.value.trim() || null });
+    if (error){ btn.disabled = false; alert(error.code === "23505" ? "È già segnato come caposquadra." : "Errore: " + error.message); return; }
+    await volRicaricaCapisquadra();
     volRenderNote(v);
   });
 }
@@ -791,8 +887,10 @@ function volHtmlRiepilogo(lista){
 
   const conta = (vols) => {
     const n = {};
-    req.forEach(r => { n[r.id] = { regola:0, scad:0, agg:0 }; });
+    req.forEach(r => { n[r.id] = { regola:0, scad:0, agg:0, tot:0 }; });
     vols.forEach(v => req.forEach(r => {
+      if (!volReqVale(v, r)) return; // corso solo per i capisquadra: conta solo loro
+      n[r.id].tot++;
       const st = volStatoReq(v.id, r.id);
       if (st === "VALIDO" || st === "IN_SCADENZA") n[r.id].regola++;
       if (st === "IN_SCADENZA") n[r.id].scad++;
@@ -810,7 +908,7 @@ function volHtmlRiepilogo(lista){
   const riga = (nome, vols, classe) => {
     const n = conta(vols);
     return `<tr class="${classe}"><td class="vol-f1">${escapeHtml(nome)}</td><td class="vol-pct-tot">${vols.length}</td>${req.map(r =>
-      cella(n[r.id].regola, vols.length) + num(n[r.id].scad, "IN_SCADENZA") + (r.prevede_aggiornamento ? num(n[r.id].agg, "DA_AGGIORNARE") : "")).join("")}</tr>`;
+      cella(n[r.id].regola, n[r.id].tot) + num(n[r.id].scad, "IN_SCADENZA") + (r.prevede_aggiornamento ? num(n[r.id].agg, "DA_AGGIORNARE") : "")).join("")}</tr>`;
   };
 
   let corpo = "";
@@ -830,21 +928,23 @@ function volHtmlRiepilogo(lista){
       <table class="vol-tab vol-rie">
         <thead>
           <tr><th class="vol-f1">Sezione</th><th>Volontari</th>${req.map(r =>
-            `<th class="vol-th-req vol-th-gruppo" colspan="${r.prevede_aggiornamento ? 3 : 2}">${escapeHtml(r.nome)}${r.obbligatorio ? " *" : ""}</th>`).join("")}</tr>
+            `<th class="vol-th-req vol-th-gruppo" colspan="${r.prevede_aggiornamento ? 3 : 2}">${escapeHtml(r.nome)}${volSegnoObbl(r)}</th>`).join("")}</tr>
           <tr class="vol-th-sotto"><th class="vol-f1"></th><th></th>${req.map(r => `<th>In regola</th><th>In scad.</th>${r.prevede_aggiornamento ? "<th>Da agg.</th>" : ""}`).join("")}</tr>
         </thead>
         <tbody>${corpo}</tbody>
       </table>
     </div>
-    <p class="vol-legenda">In regola = valido o in scadenza. Percentuali sui volontari visualizzati con i filtri attivi.</p>`;
+    <p class="vol-legenda">In regola = valido o in scadenza. Percentuali sui volontari visualizzati con i filtri attivi${req.some(r => r.solo_capisquadra) ? "; per i corsi (CS) solo sui capisquadra" : ""}.</p>`;
 }
 
 /* =====================================================================
    CRUSCOTTO (scheda iniziale della pagina e riquadro in Home)
    Tutto calcolato in locale sui dati già caricati: nessuna query in più,
    tranne il conteggio delle proposte da validare (solo gestore).
-   "In regola" = VALIDO o IN_SCADENZA sui corsi obbligatori (*);
-   se non ci sono corsi obbligatori vale su tutti i corsi attivi.
+   "In regola" = VALIDO o IN_SCADENZA sui corsi obbligatori (*) e, per i
+   capisquadra, anche sui corsi "solo capisquadra" (CS); se non c'è nessun
+   corso obbligatorio vale su tutti i corsi attivi (i CS solo per i capisquadra).
+   I corsi CS si contano solo sui capisquadra (barre, scadenze, Sezioni).
    ===================================================================== */
 const VOL_CRU_STATI = ["VALIDO", "IN_SCADENZA", "DA_AGGIORNARE", "SCADUTO", "ANOMALIA", "MANCANTE"];
 const VOL_CRU_GIORNI = [30, 60, 90, 180];
@@ -857,15 +957,17 @@ function volAggiungiGiorni(iso, n){
 
 const VOL_CRU_FILTRI = { regola:"in regola", scaduti:"con corsi scaduti", mancanti:"con corsi mancanti" };
 
-// corsi su cui si misura "in regola": gli obbligatori, o tutti se nessuno è obbligatorio
+// corsi su cui si misura "in regola": obbligatori + solo capisquadra,
+// o tutti se nessuno è segnato. I solo capisquadra valgono solo per i capisquadra (volCruValuta).
 function volCruBase(){
   const req = volRequisitiAttivi();
-  const obbl = req.filter(r => r.obbligatorio);
-  return obbl.length ? obbl : req;
+  const obbl = req.filter(r => r.obbligatorio || r.solo_capisquadra);
+  return obbl.some(r => r.obbligatorio) ? obbl : req;
 }
 function volCruValuta(v, base){
   const e = { regola:true, scaduti:false, mancanti:false };
   base.forEach(r => {
+    if (!volReqVale(v, r)) return;
     const st = volStatoReq(v.id, r.id);
     if (st !== "VALIDO" && st !== "IN_SCADENZA") e.regola = false;
     if (st === "MANCANTE" || st === "ANOMALIA") e.mancanti = true;
@@ -880,12 +982,16 @@ function volCalcolaCruscotto(lista, giorni){
   const baseReq = volCruBase();
   const oggi = volOggiIso(), limite = volAggiungiGiorni(oggi, giorni);
   const perReq = new Map(req.map(r => [r.id, Object.fromEntries(VOL_CRU_STATI.map(k => [k, 0]))]));
+  const totReq = new Map(req.map(r => [r.id, 0]));  // volontari per cui il corso conta
   const perSez = new Map();
   const scadenze = [];
-  const tot = { volontari:lista.length, regola:0, scaduti:0, mancanti:0, volScadenza:0 };
+  const tot = { volontari:lista.length, regola:0, scaduti:0, mancanti:0, volScadenza:0, capi:0 };
   lista.forEach(v => {
     let inScad = 0;
+    if (volCaposquadra(v.id)) tot.capi++;
     req.forEach(r => {
+      if (!volReqVale(v, r)) return; // corso solo per i capisquadra e lui non lo è
+      totReq.set(r.id, totReq.get(r.id) + 1);
       const s = _vol.stato.get(volChiave(v.id, r.id));
       perReq.get(r.id)[s ? s.stato : "MANCANTE"]++;
       if (s && s.data_scadenza && s.data_scadenza >= oggi && s.data_scadenza <= limite){ scadenze.push({ v, r, s }); inScad++; }
@@ -902,7 +1008,7 @@ function volCalcolaCruscotto(lista, giorni){
   scadenze.sort((a, b) => a.s.data_scadenza.localeCompare(b.s.data_scadenza) ||
     String(a.v.cognome).localeCompare(String(b.v.cognome), "it"));
   const sezioni = [...perSez.values()].sort((a, b) => (a.regola / a.tot - b.regola / b.tot) || (a.ordine - b.ordine));
-  return { req, soloObbligatori: obbl.length > 0, perReq, scadenze, sezioni, tot };
+  return { req, soloObbligatori: obbl.length > 0, perReq, totReq, scadenze, sezioni, tot };
 }
 
 function volCruPct(n, tot){ return tot ? Math.round(n * 100 / tot) : 0; }
@@ -919,7 +1025,8 @@ function volRenderCruscotto(box, lista){
   const c = volCalcolaCruscotto(lista, g);
   const t = c.tot;
   const pReg = volCruPct(t.regola, t.volontari);
-  const quali = c.soloObbligatori ? "corsi obbligatori (*)" : "tutti i corsi";
+  const conCs = c.req.some(r => r.solo_capisquadra);
+  const quali = (c.soloObbligatori ? "corsi obbligatori (*)" : "tutti i corsi") + (conCs ? " + (CS) per i capisquadra" : "");
 
   const tessera = (num, titolo, sotto, classe, azione) => `
     <button type="button" class="vol-cru-kpi ${classe}" ${azione ? `data-cru="${azione}"` : "disabled"}>
@@ -928,14 +1035,15 @@ function volRenderCruscotto(box, lista){
 
   const barre = c.req.map(r => {
     const n = c.perReq.get(r.id);
+    const den = c.totReq.get(r.id);
     const regola = n.VALIDO + n.IN_SCADENZA;
-    const pct = volCruPct(regola, t.volontari);
+    const pct = volCruPct(regola, den);
     const seg = VOL_CRU_STATI.filter(k => n[k]).map(k =>
       `<button type="button" class="vol-cru-seg ${k}" style="flex:${n[k]}" data-req="${r.id}" data-st="${k}"
-        title="${escapeHtml(r.nome)} – ${VOL_STATI_REQ[k]}: ${n[k]} (clic per vederli)">${volCruPct(n[k], t.volontari) >= 6 ? n[k] : ""}</button>`).join("");
+        title="${escapeHtml(r.nome)} – ${VOL_STATI_REQ[k]}: ${n[k]} (clic per vederli)">${volCruPct(n[k], den) >= 6 ? n[k] : ""}</button>`).join("");
     return `<div class="vol-cru-barra-riga">
-      <div class="vol-cru-barra-nome" title="${escapeHtml(r.nome)}">${escapeHtml(r.nome)}${r.obbligatorio ? " *" : ""}</div>
-      <div class="vol-cru-barra">${seg}</div>
+      <div class="vol-cru-barra-nome" title="${escapeHtml(r.nome)}${volTitoloObbl(r)}">${escapeHtml(r.nome)}${volSegnoObbl(r)}${r.solo_capisquadra ? `<small>su ${den} capisquadra</small>` : ""}</div>
+      <div class="vol-cru-barra">${seg || (r.solo_capisquadra ? `<span class="vol-cru-vuota">nessun caposquadra segnato</span>` : "")}</div>
       <div class="vol-cru-barra-pct ${volCruClasse(pct)}">${pct}%</div>
     </div>`;
   }).join("");
@@ -966,7 +1074,7 @@ function volRenderCruscotto(box, lista){
 
   box.innerHTML = `
     <div class="vol-cru-kpis">
-      ${tessera(t.volontari, "Volontari", "con i filtri attivi", "", "")}
+      ${tessera(t.volontari, "Volontari", `con i filtri attivi${_vol.capiDisponibili ? ` · ${t.capi} capisquadra` : ""}`, "", "")}
       ${tessera(`${pReg}%`, "In regola", `${t.regola} su ${t.volontari} · ${quali}`, "kpi-" + volCruClasse(pReg), "regola")}
       ${tessera(c.scadenze.length, `In scadenza entro ${g} gg`, `${t.volScadenza} volontari · tutti i corsi`, c.scadenze.length ? "kpi-giallo" : "", "scadenze")}
       ${tessera(t.scaduti, "Con corsi scaduti", `volontari · ${quali}`, t.scaduti ? "kpi-rosso" : "", "scaduti")}
@@ -979,7 +1087,7 @@ function volRenderCruscotto(box, lista){
         <h3><i class="ti ti-chart-bar" aria-hidden="true"></i> Situazione per corso</h3>
         <div class="vol-cru-barre">${barre}</div>
         <p class="vol-legenda">${VOL_CRU_STATI.map(k => `<span class="vol-cru-leg ${k}"></span>${k === "ANOMALIA" ? "Anomalia" : VOL_STATI_REQ[k]}`).join(" · ")}<br>
-          Percentuale = in regola (valido o in scadenza). Clic su un colore per aprire l'elenco di quei volontari.</p>
+          Percentuale = in regola (valido o in scadenza)${conCs ? "; per i corsi (CS) solo sui capisquadra" : ""}. Clic su un colore per aprire l'elenco di quei volontari.</p>
       </section>
 
       <section class="vol-cru-box">
@@ -1025,8 +1133,10 @@ function volRenderCruscotto(box, lista){
     if (a === "scadenze") return document.getElementById("vol-cru-giorni")?.scrollIntoView({ behavior:"smooth", block:"center" });
     volCruApriElenco({ cru:a });
   }));
-  box.querySelectorAll(".vol-cru-seg").forEach(b => b.addEventListener("click", () =>
-    volCruApriElenco({ req:{ [b.dataset.req]: b.dataset.st } })));
+  box.querySelectorAll(".vol-cru-seg").forEach(b => b.addEventListener("click", () => {
+    const r = _vol.requisiti.find(x => String(x.id) === b.dataset.req);
+    volCruApriElenco({ req:{ [b.dataset.req]: b.dataset.st }, soloCapi: !!r?.solo_capisquadra });
+  }));
   document.getElementById("vol-cru-giorni").addEventListener("change", e => {
     _vol.cruGiorni = Number(e.target.value);
     volAggiornaVista();
@@ -1059,8 +1169,9 @@ async function volCruContaDaValidare(){
 }
 
 // Passa dal cruscotto all'Elenco con alcuni filtri in più (gli altri restano)
-function volCruApriElenco({ q, sezioni, req, cru }){
+function volCruApriElenco({ q, sezioni, req, cru, soloCapi }){
   if (q !== undefined) _volFiltro.q = q;
+  if (soloCapi) _volFiltro.soloCapi = true;
   if (cru) _volFiltro.cru = cru;
   if (sezioni) _volFiltro.sezioni = sezioni;
   if (req) _volFiltro.req = { ...req };
@@ -1137,7 +1248,8 @@ function volEsportaExcel(){
   const lista = volOrdina(volFiltra());
   if (!lista.length){ alert("Nessun volontario da esportare con questi filtri."); return; }
   const req = volRequisitiAttivi();
-  const intest = ["Cognome","Nome","Codice fiscale","Regione","Sezione","Squadra","Data nascita","Età","Stato","Note"];
+  const intest = ["Cognome","Nome","Codice fiscale","Regione","Sezione","Squadra","Data nascita","Età","Stato","Note",
+    ...(_vol.capiDisponibili ? ["Caposquadra dal"] : [])];
   req.forEach(r => {
     if (r.prevede_aggiornamento) intest.push(`${r.nome} – Base`, `${r.nome} – Ult. aggiornamento`, `${r.nome} – Scadenza`, `${r.nome} – Stato`);
     else intest.push(r.nome);
@@ -1146,6 +1258,7 @@ function volEsportaExcel(){
   const righe = lista.map(v => {
     const riga = [v.cognome, v.nome, v.cf, v.regione, v.sezione, v.squadra || "",
       d(v.data_nascita), v.eta ?? "", VOL_STATI[v.stato] || v.stato, volTestoNoteAperte(v.id)];
+    if (_vol.capiDisponibili) riga.push(volCaposquadra(v.id) ? d(_vol.capi.get(v.id).dal) : "");
     req.forEach(r => {
       const s = _vol.stato.get(volChiave(v.id, r.id));
       if (r.prevede_aggiornamento){
@@ -1217,7 +1330,7 @@ function volRenderListaRequisiti(inModifica){
           </td>
           <td>${escapeHtml(r.nome)}</td>
           <td>${r.tipo === "CORSO" ? "Corso" : "Abilitazione"}</td>
-          <td>${r.obbligatorio ? "Sì" : "—"}</td>
+          <td>${r.solo_capisquadra ? "Solo capisquadra" : r.obbligatorio ? "Sì" : "—"}</td>
           <td>${r.validita_mesi ? r.validita_mesi + " mesi" : "non scade"}<br><small style="color:var(--grigio-600);">preavviso ${r.preavviso_giorni ?? 90} gg</small></td>
           <td>${r.prevede_aggiornamento ? `Sì${r.validita_aggiornamento_mesi ? ` · ${r.validita_aggiornamento_mesi} mesi` : ""}${r.corso_aggiornamento_id ? `<br><small style="color:var(--grigio-600);">${escapeHtml(corso(r.corso_aggiornamento_id))}</small>` : ""}` : "—"}</td>
           <td>${escapeHtml(corso(r.corso_formazione_id)) || "—"}</td>
@@ -1265,7 +1378,13 @@ function volHtmlFormRequisito(r){
           </select></div>
         <div class="form-field"><label>Validità in mesi (vuoto = non scade)</label><input name="validita_mesi" type="number" min="1" max="600" value="${r?.validita_mesi ?? ""}"></div>
         <div class="form-field"><label>Obbligatorio</label>
-          <div class="form-checkbox"><input type="checkbox" name="obbligatorio" ${r?.obbligatorio ? "checked" : ""}><label style="margin:0;">Requisito obbligatorio</label></div></div>
+          ${_vol.requisiti.some(x => "solo_capisquadra" in x) ? `
+          <select name="obbligo">
+            <option value="NO" ${!r?.obbligatorio && !r?.solo_capisquadra ? "selected" : ""}>No</option>
+            <option value="TUTTI" ${r?.obbligatorio && !r?.solo_capisquadra ? "selected" : ""}>Sì, per tutti i volontari</option>
+            <option value="CAPI" ${r?.solo_capisquadra ? "selected" : ""}>Solo per i capisquadra</option>
+          </select>` : `
+          <div class="form-checkbox"><input type="checkbox" name="obbligatorio" ${r?.obbligatorio ? "checked" : ""}><label style="margin:0;">Requisito obbligatorio</label></div>`}</div>
         <div class="form-field"><label>Preavviso "in scadenza" (giorni)</label><input name="preavviso_giorni" type="number" min="0" max="730" value="${r?.preavviso_giorni ?? 90}"></div>
         <div class="form-field full"><label>Corso della Scuola di Formazione (evento Base automatico dagli attestati)</label>
           <select name="corso_formazione_id">${volOpzioniCorsi(r?.corso_formazione_id)}</select></div>
@@ -1287,7 +1406,10 @@ async function volSalvaRequisito(f, id){
     nome: f.nome.value.trim(),
     tipo: f.tipo.value,
     validita_mesi: f.validita_mesi.value ? Number(f.validita_mesi.value) : null,
-    obbligatorio: f.obbligatorio.checked,
+    // con lo SQL v5: tendina No / per tutti / solo capisquadra; senza: casella
+    ...(f.obbligo
+      ? { obbligatorio: f.obbligo.value === "TUTTI", solo_capisquadra: f.obbligo.value === "CAPI" }
+      : { obbligatorio: f.obbligatorio.checked }),
     corso_formazione_id: f.corso_formazione_id.value ? Number(f.corso_formazione_id.value) : null,
     preavviso_giorni: f.preavviso_giorni.value === "" ? 90 : Number(f.preavviso_giorni.value),
     prevede_aggiornamento: f.prevede_aggiornamento.checked,
