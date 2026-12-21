@@ -282,6 +282,7 @@ function volDisegnaPagina(){
       </div>
       <span class="vol-sp"></span>
       <button type="button" class="btn-add-mini" id="vol-btn-excel"><i class="ti ti-file-spreadsheet" aria-hidden="true"></i> Esporta Excel</button>
+      ${volGestore() ? `<button type="button" class="btn-add-mini" id="vol-btn-mail-sez"><i class="ti ti-mail" aria-hidden="true"></i> Mail alle Sezioni</button>` : ""}
       ${volPuoModificare() ? `<button type="button" class="btn-add-mini" id="vol-btn-import"><i class="ti ti-download" aria-hidden="true"></i> Importa da PIA</button>` : ""}
       ${volGestore() ? `<button type="button" class="btn-add-mini" id="vol-btn-requisiti" style="background:var(--grigio-800);"><i class="ti ti-settings" aria-hidden="true"></i> Corsi e abilitazioni</button>` : ""}
     </div>
@@ -332,6 +333,8 @@ function volDisegnaPagina(){
   if (bi) bi.addEventListener("click", volApriModalImport);
   const br = document.getElementById("vol-btn-requisiti");
   if (br) br.addEventListener("click", volApriModalRequisiti);
+  const bm = document.getElementById("vol-btn-mail-sez");
+  if (bm) bm.addEventListener("click", () => volsApriMailSezioni().catch(e => alert("Errore: " + e.message)));
 
   if (!_volListenerDocumento){
     _volListenerDocumento = true;

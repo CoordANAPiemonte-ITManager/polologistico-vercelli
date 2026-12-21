@@ -752,3 +752,165 @@ async function volsRenderDaValidare(box){
     volsRenderDaValidare(box);
   }));
 }
+
+/* =====================================================================
+   MAIL ALLE SEZIONI – elenco PDF di chi non ha gli attestati obbligatori
+   ---------------------------------------------------------------------
+   Per ogni Sezione (sui volontari dei filtri attivi): chi non ha il corso
+   obbligatorio valido (mancante, scaduto, da aggiornare, anomalia) e i
+   capisquadra senza il corso solo per capisquadra. "Prepara mail" scarica il
+   PDF e apre la mail (mailto, il PDF va allegato a mano): la Sezione risponde
+   con gli attestati, che il Polo carica dalla cella del volontario.
+   Nulla viene scritto nel database.
+   ===================================================================== */
+const VOLS_OK = ["VALIDO", "IN_SCADENZA"];
+const VOLS_STATO_PDF = { MANCANTE:"MANCA", SCADUTO:"SCADUTO", DA_AGGIORNARE:"DA AGGIORNARE", ANOMALIA:"MANCA BASE", VALIDO:"ok", IN_SCADENZA:"ok" };
+
+function volsNormaNome(s){
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+// sezione -> { volontari:[{ v, capo, manca:Map(rid->stato) }], conta:Map(rid->n) }
+function volsCalcolaMancanti(){
+  const obbl = volRequisitiAttivi().filter(r => r.obbligatorio);
+  const capi = volRequisitiAttivi().filter(r => r.solo_capisquadra);
+  const perSez = new Map();
+  volFiltra(_volFiltro).forEach(v => {
+    const capo = volCaposquadra(v.id);
+    const manca = new Map();
+    [...obbl, ...(capo ? capi : [])].forEach(r => {
+      const st = volStatoReq(v.id, r.id);
+      if (!VOLS_OK.includes(st)) manca.set(r.id, st);
+    });
+    if (!manca.size) return;
+    if (!perSez.has(v.sezione)) perSez.set(v.sezione, { volontari:[], conta:new Map() });
+    const s = perSez.get(v.sezione);
+    s.volontari.push({ v, capo, manca });
+    manca.forEach((_, rid) => s.conta.set(rid, (s.conta.get(rid) || 0) + 1));
+  });
+  perSez.forEach(s => s.volontari.sort((a, b) => (a.v.cognome + " " + a.v.nome).localeCompare(b.v.cognome + " " + b.v.nome, "it")));
+  return { obbl, capi, perSez };
+}
+
+async function volsApriMailSezioni(){
+  if (!volRequisitiAttivi().some(r => r.obbligatorio)){
+    alert("Nessun corso è segnato come obbligatorio: impostalo in Corsi e abilitazioni.");
+    return;
+  }
+  const body = volsApriModal("Mail alle Sezioni – attestati mancanti");
+  body.innerHTML = `<div class="loading-spin">Caricamento…</div>`;
+  const { data } = await sb.from("sezioni_ana").select("nome, email_pc");
+  const mail = new Map((data || []).map(s => [volsNormaNome(s.nome), s.email_pc || ""]));
+  const { obbl, capi, perSez } = volsCalcolaMancanti();
+  const ordine = _vol.sezioni.map(s => s.sezione).filter(s => perSez.has(s));
+  perSez.forEach((_, s) => { if (!ordine.includes(s)) ordine.push(s); });
+  const colonne = [...obbl, ...capi];
+  body.innerHTML = `
+    <p class="vol-legenda" style="margin-top:0;">Per ogni Sezione: i volontari (con i filtri attivi) a cui manca un corso obbligatorio, scaduto o da aggiornare${capi.length ? ", e i capisquadra senza il corso Capisquadra" : ""}.
+      <b>Prepara mail</b> scarica il PDF della Sezione e apre la mail già scritta: allega il PDF e invia. Gli attestati che arrivano si caricano dalla cella del volontario.</p>
+    ${ordine.length ? `
+    <div class="table-wrap"><table class="data-table vols-tab">
+      <thead><tr><th>Sezione</th><th>Volontari</th>${colonne.map(r => `<th>${escapeHtml(r.nome)}${r.solo_capisquadra ? " (CS)" : ""}</th>`).join("")}<th>Mail PC</th><th></th></tr></thead>
+      <tbody>${ordine.map(sez => {
+        const s = perSez.get(sez);
+        const m = mail.get(volsNormaNome(sez)) || "";
+        return `<tr>
+          <td><strong>${escapeHtml(sez)}</strong></td>
+          <td>${s.volontari.length}</td>
+          ${colonne.map(r => `<td>${s.conta.get(r.id) || "—"}</td>`).join("")}
+          <td>${m ? escapeHtml(m) : `<small>non impostata</small>`}</td>
+          <td class="vols-azioni">
+            <button type="button" class="row-del" data-pdf="${escapeHtml(sez)}">PDF</button>
+            <button type="button" class="row-del" data-mail="${escapeHtml(sez)}">✉️ Prepara mail</button>
+          </td></tr>`;
+      }).join("")}</tbody>
+    </table></div>
+    <p class="vol-legenda">La mail PC delle Sezioni si imposta in Impostazioni (la stessa di Esercitazioni ed Emergenze). Se manca, la mail si apre senza destinatario.</p>`
+    : `<div class="empty-state">Nessun volontario con attestati obbligatori mancanti, con i filtri attivi.</div>`}`;
+  body.querySelectorAll("[data-pdf]").forEach(b => b.addEventListener("click", () => {
+    volsPdfMancanti(b.dataset.pdf, perSez.get(b.dataset.pdf), obbl, capi);
+  }));
+  body.querySelectorAll("[data-mail]").forEach(b => b.addEventListener("click", () => {
+    const sez = b.dataset.mail;
+    volsPdfMancanti(sez, perSez.get(sez), obbl, capi);
+    volsMailMancanti(sez, perSez.get(sez), obbl, capi, mail.get(volsNormaNome(sez)) || "");
+  }));
+}
+
+function volsMailMancanti(sez, s, obbl, capi, email){
+  const capiSenza = s.volontari.filter(x => x.capo && capi.some(r => x.manca.has(r.id))).length;
+  const nomiObbl = obbl.map(r => r.nome);
+  const oggetto = `Attestati corsi obbligatori volontari – Sezione di ${sez}`;
+  const testo = `Buongiorno,\n\n` +
+    `in allegato trovate l'elenco dei volontari della Sezione di ${sez} per i quali non ci risulta l'attestato valido dei corsi obbligatori (${nomiObbl.join(", ")}).\n\n` +
+    `Vi chiediamo di rispondere a questa mail allegando gli attestati (PDF o foto leggibile) dei volontari in elenco. Chi ha frequentato il ${nomiObbl[nomiObbl.length - 1] || "corso"} non deve inviare anche il ${nomiObbl[0] || "corso base"}.\n` +
+    `Se un volontario non ha mai frequentato il corso, o non fa più parte della Sezione, basta indicarlo nella risposta.\n\n` +
+    (capiSenza ? `CAPISQUADRA\nI volontari segnati "CS" nell'elenco risultano capisquadra: per loro è obbligatorio anche il ${capi.map(r => r.nome).join(", ")}. Inviateci anche quell'attestato. Se qualcuno non è più caposquadra, o se ci sono capisquadra che non risultano, segnalatecelo.\n\n` : "") +
+    `Grazie per la collaborazione,\nPolo Logistico 1° RGPT/CAP Vercelli`;
+  setTimeout(() => {
+    location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(oggetto)}&body=${encodeURIComponent(testo)}`;
+  }, 400); // dopo l'avvio del download del PDF
+}
+
+function volsPdfMancanti(sez, s, obbl, capi){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation:"landscape" });
+  const colonne = [...obbl, ...capi];
+  const W = 297, M = 12;
+  const fissi = [{ t:"Cognome", w:48 }, { t:"Nome", w:40 }, { t:"Codice fiscale", w:42 }, { t:"Nato il", w:24 }];
+  const wCorso = Math.min(40, (W - 2 * M - fissi.reduce((a, c) => a + c.w, 0)) / Math.max(colonne.length, 1));
+  const oggi = formatDataIt(new Date().toLocaleDateString("sv-SE"));
+
+  const intestazione = () => {
+    try { doc.addImage(LOGO_ANA_V2_BASE64, "PNG", M, 7, 18, 18); } catch(e){}
+    try { doc.addImage(LOGO_VOLONTARIATO_V2_BASE64, "PNG", W - M - 18, 7, 18, 18); } catch(e){}
+    doc.setFont(undefined, "bold"); doc.setFontSize(11); doc.setTextColor(46, 125, 50);
+    doc.text("ASSOCIAZIONE NAZIONALE ALPINI – PROTEZIONE CIVILE 1° RAGGRUPPAMENTO", W / 2, 13, { align:"center" });
+    doc.setTextColor(0, 0, 0); doc.setFontSize(13);
+    doc.text(`Sezione di ${sez} – attestati dei corsi obbligatori da inviare`, W / 2, 20, { align:"center" });
+    doc.setFont(undefined, "normal"); doc.setFontSize(8.5);
+    doc.text(`Situazione al ${oggi} · ${s.volontari.length} volontari · Polo Logistico 1° RGPT/CAP Vercelli`, W / 2, 25, { align:"center" });
+    let x = M, y = 31;
+    doc.setFillColor(230, 233, 238); doc.rect(M, y, W - 2 * M, 9, "F");
+    doc.setFont(undefined, "bold"); doc.setFontSize(8);
+    fissi.forEach(c => { doc.text(c.t, x + 1.5, y + 5.8); x += c.w; });
+    colonne.forEach(r => {
+      const righe = doc.splitTextToSize(r.nome + (r.solo_capisquadra ? " (solo CS)" : ""), wCorso - 2);
+      doc.text(righe.slice(0, 2), x + wCorso / 2, y + (righe.length > 1 ? 3.8 : 5.8), { align:"center" });
+      x += wCorso;
+    });
+    doc.setFont(undefined, "normal");
+    return y + 9;
+  };
+
+  let y = intestazione();
+  s.volontari.forEach((x, i) => {
+    if (y > 190){ doc.addPage(); y = intestazione(); }
+    if (i % 2){ doc.setFillColor(246, 247, 249); doc.rect(M, y, W - 2 * M, 7, "F"); }
+    doc.setFontSize(8.5);
+    let cx = M;
+    const v = x.v;
+    [v.cognome + (x.capo ? "  (CS)" : ""), v.nome, v.cf, v.data_nascita ? formatDataIt(v.data_nascita) : ""].forEach((t, k) => {
+      doc.text(doc.splitTextToSize(String(t || ""), fissi[k].w - 2)[0] || "", cx + 1.5, y + 4.8); cx += fissi[k].w;
+    });
+    colonne.forEach(r => {
+      let t = "";
+      if (!r.solo_capisquadra || x.capo){
+        const st = x.manca.get(r.id) || volStatoReq(v.id, r.id);
+        t = VOLS_STATO_PDF[st] || st;
+      } else t = "—";
+      if (t !== "ok" && t !== "—"){ doc.setTextColor(192, 57, 43); doc.setFont(undefined, "bold"); }
+      doc.text(t, cx + wCorso / 2, y + 4.8, { align:"center" });
+      doc.setTextColor(0, 0, 0); doc.setFont(undefined, "normal");
+      cx += wCorso;
+    });
+    doc.setDrawColor(220, 223, 228); doc.line(M, y + 7, W - M, y + 7);
+    y += 7;
+  });
+  if (y > 180){ doc.addPage(); y = intestazione(); }
+  doc.setFontSize(8); doc.setTextColor(80, 80, 80);
+  const legenda = `MANCA = nessun attestato registrato · SCADUTO / DA AGGIORNARE = serve l'attestato del corso di aggiornamento · ok = già registrato · (CS) = caposquadra: per lui è obbligatorio anche il corso Capisquadra. ` +
+    `Inviate gli attestati in risposta alla mail del Polo Logistico. Chi ha il ${obbl[obbl.length - 1]?.nome || "corso"} non deve inviare il ${obbl[0]?.nome || "corso base"}.`;
+  doc.text(doc.splitTextToSize(legenda, W - 2 * M), M, y + 6);
+  doc.save(`Attestati da inviare - ${sez} - ${new Date().toLocaleDateString("sv-SE")}.pdf`);
+}
