@@ -26,10 +26,11 @@ const VOL_AMBITI = [
   { k:"RGPT", label:"1° RGPT", sub:"Piemonte, Liguria, Valle d'Aosta", regioni:VOL_REGIONI },
 ];
 const VOL_STATI = { ATTIVO:"Attivo", NON_IN_PIA:"Non in PIA", DIMESSO:"Dimesso" };
-// stato di un requisito (vista vol_stato_requisiti); nessuna riga = MANCANTE
+// stato di un requisito (vista vol_stato_requisiti); nessuna riga = MANCANTE.
+// DATA_IGNOTA esiste solo nell'app (volApplicaDeduzioni)
 const VOL_STATI_REQ = {
   VALIDO:"Valido", IN_SCADENZA:"In scadenza", DA_AGGIORNARE:"Da aggiornare",
-  SCADUTO:"Scaduto", ANOMALIA:"Anomalia (aggiornamento senza base)", MANCANTE:"Mancante"
+  SCADUTO:"Scaduto", ANOMALIA:"Anomalia (aggiornamento senza base)", DATA_IGNOTA:"Fatto, data da verificare", MANCANTE:"Mancante"
 };
 const VOL_MOTIVI_NOTA = { DIMESSO:"Dimesso", DECEDUTO:"Deceduto", TRASFERITO:"Trasferito", SOSPESO:"Sospeso", NON_IDONEO:"Non idoneo", ALTRO:"Altro" };
 const VOL_ORIGINI = { MANUALE:"Manuale", SCUOLA:"Scuola di Formazione", SEZIONE_LINK:"Sezione (link)", SEZIONE_EXCEL:"Sezione (Excel)" };
@@ -166,7 +167,7 @@ async function volCaricaDati(){
   _vol.sezioni = rs.data || [];
   _vol.requisiti = rr.data || [];
   _vol.stato = new Map((rst.data || []).map(s => [volChiave(s.volontario_id, s.requisito_id), s]));
-  volApplica12Implica4();
+  volApplicaDeduzioni();
   // note: se la funzione non c'è ancora (SQL v4 non eseguito) la pagina funziona lo stesso, senza note
   if (rn.error) console.warn("Note volontari non disponibili:", rn.error.message);
   volImpostaNote(rn.error ? [] : (rn.data || []));
@@ -176,31 +177,41 @@ async function volCaricaDati(){
   return null;
 }
 
-/* ---------- Chi ha il 12 ore ha fatto per forza il 4 ore ----------
-   Se manca ogni data del 4 ore ma c'è il 12 ore (qualsiasi stato), il 4 ore
-   si dà per fatto: riga "dedotta" solo nell'app (nulla viene scritto nel DB). */
+/* ---------- Corsi dati per fatti ----------
+   Righe "dedotte" solo nell'app (nulla viene scritto nel DB), se per quel
+   corso non c'è nessuna data:
+   - chi ha il corso Caposquadra ha fatto il 12 ore, ma non si sa quando:
+     stato DATA_IGNOTA (fatto, non in regola finché non si trova la data);
+   - chi ha il 12 ore (qualsiasi stato, anche dedotto) ha fatto il 4 ore: VALIDO.
+   Conta il corso Caposquadra, non l'incarico (sigla CS). */
 function volReqCorso(r, codice, re){
   const c = (_volCatalogoCorsi || []).find(x => x.id === r.corso_formazione_id);
   return (c && String(c.codice).toUpperCase() === codice) || re.test(r.nome || "");
 }
-function volReq4e12(){
+function volReqCollegati(){
   const att = _vol.requisiti.filter(r => r.attivo);
   return {
     r4:  att.find(r => volReqCorso(r, "SF01", /(^|\D)4\s*ORE/i)),
-    r12: att.find(r => volReqCorso(r, "SF02", /(^|\D)12\s*ORE/i))
+    r12: att.find(r => volReqCorso(r, "SF02", /(^|\D)12\s*ORE/i)),
+    rCs: att.find(r => /CAP[OI]\s*SQUADRA/i.test(r.nome || ""))
   };
 }
-function volApplica12Implica4(soloVid){
-  const { r4, r12 } = volReq4e12();
-  if (!r4 || !r12 || r4.id === r12.id) return;
+function volDeduci(vid, r, stato, perche){
+  const k = volChiave(vid, r.id);
+  if (_vol.stato.has(k)) return;
+  _vol.stato.set(k, { volontario_id:vid, requisito_id:r.id, stato, dedotto:true, perche,
+    data_base:null, ultimo_aggiornamento:null, data:null, data_scadenza:null,
+    origine:"DEDOTTO", origine_base:"DEDOTTO", origine_aggiornamento:null, documento_path:null, edizione:null });
+}
+function volApplicaDeduzioni(soloVid){
+  const { r4, r12, rCs } = volReqCollegati();
+  if (!r12) return;
   const vids = soloVid ? [soloVid] : _vol.volontari.map(v => v.id);
   vids.forEach(vid => {
-    const k4 = volChiave(vid, r4.id);
+    // prima il 12 ore dal Caposquadra, poi il 4 ore dal 12 ore
+    if (rCs && rCs.id !== r12.id && _vol.stato.has(volChiave(vid, rCs.id))) volDeduci(vid, r12, "DATA_IGNOTA", "ha il Caposquadra");
     const s12 = _vol.stato.get(volChiave(vid, r12.id));
-    if (_vol.stato.has(k4) || !s12) return;
-    _vol.stato.set(k4, { volontario_id:vid, requisito_id:r4.id, stato:"VALIDO", dedotto:true,
-      data_base:null, ultimo_aggiornamento:null, data:null, data_scadenza:null,
-      origine:"DEDOTTO", origine_base:"DEDOTTO", origine_aggiornamento:null, documento_path:null, edizione:null });
+    if (r4 && r4.id !== r12.id && s12) volDeduci(vid, r4, "VALIDO", s12.dedotto ? s12.perche : "ha il 12 ore");
   });
 }
 
@@ -265,7 +276,7 @@ function volDisegnaPagina(){
             <option value="">indifferente</option>
             ${[["REGOLA","in regola (valido o in scadenza)"], ["VALIDO","valido"], ["IN_SCADENZA","in scadenza"],
                ...(r.prevede_aggiornamento ? [["DA_AGGIORNARE","da aggiornare"]] : []),
-               ["SCADUTO","scaduto"], ["MANCANTE","mancante"], ["NON_REGOLA","non in regola"], ["ANOMALIA","anomalia"]]
+               ["SCADUTO","scaduto"], ...(volReqCollegati().r12?.id === r.id ? [["DATA_IGNOTA","fatto, data da verificare"]] : []), ["MANCANTE","mancante"], ["NON_REGOLA","non in regola"], ["ANOMALIA","anomalia"]]
               .map(([k, l]) => `<option value="${k}" ${_volFiltro.req[r.id] === k ? "selected" : ""}>${l}</option>`).join("")}
           </select>
         </label>`).join("")}
@@ -437,7 +448,7 @@ function volOrdina(lista){
   const { col, dir } = _volOrdine;
   const testo = (a, b) => String(a || "").localeCompare(String(b || ""), "it");
   const base = (a, b) => testo(a.cognome, b.cognome) || testo(a.nome, b.nome);
-  const PESI = { MANCANTE:0, ANOMALIA:1, SCADUTO:2, DA_AGGIORNARE:3, IN_SCADENZA:4, VALIDO:5 };
+  const PESI = { MANCANTE:0, ANOMALIA:1, DATA_IGNOTA:2, SCADUTO:3, DA_AGGIORNARE:4, IN_SCADENZA:5, VALIDO:6 };
   const peso = (v, rid) => {
     const s = _vol.stato.get(volChiave(v.id, rid));
     return s ? [PESI[s.stato] ?? 0, s.data_scadenza || s.data || ""] : [0, ""];
@@ -546,6 +557,7 @@ function volRenderTabella(box, lista){
       <span class="vol-req VALIDO vol-leg">✓</span> valido · <span class="vol-req IN_SCADENZA vol-leg">✓</span> in scadenza ·
       <span class="vol-req DA_AGGIORNARE vol-leg"><i class="ti ti-refresh" aria-hidden="true"></i></span> da aggiornare ·
       <span class="vol-req SCADUTO vol-leg">✓</span> scaduto · <span class="vol-req ANOMALIA vol-leg">!</span> anomalia ·
+      <span class="vol-req DATA_IGNOTA vol-leg">?</span> fatto, data da verificare ·
       <span class="vol-req VALIDO vol-leg"><i class="ti ti-school" aria-hidden="true"></i></span> dalla Scuola di Formazione ·
       <i class="ti ti-user-off vol-leg-escl" aria-hidden="true"></i> escluso (nota) ·
       ${_vol.capiDisponibili ? `<span class="vol-cs">CS</span> caposquadra · * obbligatorio per tutti · (CS) obbligatorio per i capisquadra ·` : ""}
@@ -575,7 +587,7 @@ function volRenderTabella(box, lista){
 function volHtmlCella(v, r){
   const s = _vol.stato.get(volChiave(v.id, r.id));
   if (!s) return `<td class="vol-req" data-r="${r.id}"></td>`;
-  if (s.dedotto) return `<td class="vol-req VALIDO vol-dedotto" data-r="${r.id}" title="Dato per fatto: ha il corso 12 ore">✓</td>`;
+  if (s.dedotto) return `<td class="vol-req ${s.stato} vol-dedotto" data-r="${r.id}" title="Dato per fatto: ${s.perche}${s.stato === "DATA_IGNOTA" ? ". Data da verificare" : ""}">${s.stato === "DATA_IGNOTA" ? "?" : "✓"}</td>`;
   const icona = s.stato === "ANOMALIA" ? "!"
     : s.stato === "DA_AGGIORNARE" ? `<i class="ti ti-refresh" aria-label="da aggiornare"></i>`
     : s.origine === "SCUOLA" ? `<i class="ti ti-school" aria-label="Scuola di Formazione"></i>` : "✓";
@@ -829,7 +841,7 @@ function volAggiornaStatoPopover(pop, v, r){
     (s?.data_base ? ` base <b>${formatDataIt(s.data_base)}</b>` : "") +
     (s?.ultimo_aggiornamento ? ` · agg. <b>${formatDataIt(s.ultimo_aggiornamento)}</b>` : "") +
     (s?.data_scadenza ? ` · scade <b>${formatDataIt(s.data_scadenza)}</b>` : "") +
-    (s?.dedotto ? ` dato per fatto: ha il corso 12 ore` : "");
+    (s?.dedotto ? ` dato per fatto: ${s.perche}` : "");
 }
 
 // Storico degli eventi (manuali, Scuola, Sezioni) + aggiunta di Base / Aggiornamento
@@ -913,7 +925,7 @@ async function volRicaricaStatoVolontario(vid){
   if (error){ alert("Spunta salvata, ma non riesco a ricaricare la riga: " + error.message); return; }
   _vol.requisiti.forEach(r => _vol.stato.delete(volChiave(vid, r.id)));
   (data || []).forEach(s => _vol.stato.set(volChiave(s.volontario_id, s.requisito_id), s));
-  volApplica12Implica4(vid);
+  volApplicaDeduzioni(vid);
 }
 
 /* ---------- Riepilogo Sezione × requisito ---------- */
@@ -983,7 +995,7 @@ function volHtmlRiepilogo(lista){
    corso obbligatorio vale su tutti i corsi attivi (i CS solo per i capisquadra).
    I corsi CS si contano solo sui capisquadra (barre, scadenze, Sezioni).
    ===================================================================== */
-const VOL_CRU_STATI = ["VALIDO", "IN_SCADENZA", "DA_AGGIORNARE", "SCADUTO", "ANOMALIA", "MANCANTE"];
+const VOL_CRU_STATI = ["VALIDO", "IN_SCADENZA", "DA_AGGIORNARE", "SCADUTO", "ANOMALIA", "DATA_IGNOTA", "MANCANTE"];
 const VOL_CRU_GIORNI = [30, 60, 90, 180];
 
 function volAggiungiGiorni(iso, n){
@@ -1311,7 +1323,7 @@ function volEsportaExcel(){
       if (r.prevede_aggiornamento){
         riga.push(d(s?.data_base), d(s?.ultimo_aggiornamento), d(s?.data_scadenza), VOL_STATI_REQ[s ? s.stato : "MANCANTE"]);
       } else {
-        riga.push(s?.dedotto ? "SI (ha il 12 ore)" : s && s.stato !== "ANOMALIA" ? (s.data ? formatDataIt(s.data) : "SI") : "");
+        riga.push(s?.dedotto ? `SI (${s.perche})` : s && s.stato !== "ANOMALIA" ? (s.data ? formatDataIt(s.data) : "SI") : "");
       }
     });
     return riga;

@@ -757,14 +757,14 @@ async function volsRenderDaValidare(box){
    MAIL ALLE SEZIONI – elenco PDF di chi non ha gli attestati obbligatori
    ---------------------------------------------------------------------
    Per ogni Sezione (sui volontari dei filtri attivi): chi non ha il corso
-   obbligatorio valido (mancante, scaduto, da aggiornare, anomalia) e i
+   obbligatorio valido (mancante, scaduto, da aggiornare, anomalia, data ignota) e i
    capisquadra senza il corso solo per capisquadra. "Prepara mail" scarica il
    PDF e apre la mail (mailto, il PDF va allegato a mano): la Sezione risponde
    con gli attestati, che il Polo carica dalla cella del volontario.
    Nulla viene scritto nel database.
    ===================================================================== */
 const VOLS_OK = ["VALIDO", "IN_SCADENZA"];
-const VOLS_STATO_PDF = { MANCANTE:"MANCA", SCADUTO:"SCADUTO", DA_AGGIORNARE:"DA AGGIORNARE", ANOMALIA:"MANCA BASE", VALIDO:"ok", IN_SCADENZA:"ok" };
+const VOLS_STATO_PDF = { MANCANTE:"MANCA", SCADUTO:"SCADUTO", DA_AGGIORNARE:"DA AGGIORNARE", ANOMALIA:"MANCA BASE", DATA_IGNOTA:"FATTO, DATA?", VALIDO:"ok", IN_SCADENZA:"ok" };
 
 function volsNormaNome(s){
   return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -909,7 +909,7 @@ function volsPdfMancanti(sez, s, obbl, capi){
   });
   if (y > 180){ doc.addPage(); y = intestazione(); }
   doc.setFontSize(8); doc.setTextColor(80, 80, 80);
-  const legenda = `MANCA = nessun attestato registrato · SCADUTO / DA AGGIORNARE = serve l'attestato del corso di aggiornamento · ok = già registrato · (CS) = caposquadra: per lui è obbligatorio anche il corso Capisquadra. ` +
+  const legenda = `MANCA = nessun attestato registrato · SCADUTO / DA AGGIORNARE = serve l'attestato del corso di aggiornamento · FATTO, DATA? = il corso risulta fatto ma non ne conosciamo la data: serve l'attestato · ok = già registrato · (CS) = caposquadra: per lui è obbligatorio anche il corso Capisquadra. ` +
     `Inviate gli attestati in risposta alla mail del Polo Logistico. Chi ha il ${obbl[obbl.length - 1]?.nome || "corso"} non deve inviare il ${obbl[0]?.nome || "corso base"}.`;
   doc.text(doc.splitTextToSize(legenda, W - 2 * M), M, y + 6);
   doc.save(`Attestati da inviare - ${sez} - ${new Date().toLocaleDateString("sv-SE")}.pdf`);

@@ -930,6 +930,7 @@ tr.vol-escluso td.vol-f1,tr.vol-escluso td.vol-f2{text-decoration:line-through;t
 .vol-req.VALIDO,.vol-chip.VALIDO{background:var(--verde-bg) !important;color:var(--verde);}
 .vol-req.IN_SCADENZA,.vol-chip.IN_SCADENZA{background:#fff4c2 !important;color:#8a6d00;}
 .vol-req.DA_AGGIORNARE,.vol-chip.DA_AGGIORNARE{background:#fde6cf !important;color:#c25e00;}
+.vol-req.DATA_IGNOTA,.vol-chip.DATA_IGNOTA{background:#d9ecfa !important;color:#1f6396;}
 .vol-req.SCADUTO,.vol-chip.SCADUTO{background:var(--rosso-bg) !important;color:var(--rosso);}
 .vol-req.ANOMALIA,.vol-chip.ANOMALIA{background:var(--grigio-200) !important;color:var(--grigio-800);}
 .vol-chip.MANCANTE{background:var(--grigio-100);color:var(--grigio-600);border:1px solid var(--grigio-200);}
@@ -1107,6 +1108,7 @@ button.vol-cru-kpi:disabled{cursor:default;}
 .vol-cru-seg.VALIDO,.vol-cru-leg.VALIDO{background:#7cc47f;color:#fff;}
 .vol-cru-seg.IN_SCADENZA,.vol-cru-leg.IN_SCADENZA{background:#f2cd4b;color:#5c4800;}
 .vol-cru-seg.DA_AGGIORNARE,.vol-cru-leg.DA_AGGIORNARE{background:#f0a15c;color:#fff;}
+.vol-cru-seg.DATA_IGNOTA,.vol-cru-leg.DATA_IGNOTA{background:#5fa8d8;color:#fff;}
 .vol-cru-seg.SCADUTO,.vol-cru-leg.SCADUTO{background:#d9534f;color:#fff;}
 .vol-cru-seg.ANOMALIA,.vol-cru-leg.ANOMALIA{background:var(--grigio-600);color:#fff;}
 .vol-cru-seg.MANCANTE,.vol-cru-leg.MANCANTE{background:var(--grigio-200);color:var(--grigio-800);}
