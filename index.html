@@ -13,9 +13,10 @@
 <meta name="apple-mobile-web-app-title" content="Polo Logistico">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script src="https://unpkg.com/@supabase/supabase-js@2.117.2"></script>
-<script src="esercitazioni-excel.js?v=20261226a"></script>
-<script src="volontari.js?v=20261226a"></script>
-<script src="volontari-sezioni.js?v=20261226a"></script>
+<script src="esercitazioni-excel.js?v=20270102a"></script>
+<script src="volontari.js?v=20270102a"></script>
+<script src="volontari-sezioni.js?v=20270102a"></script>
+<script src="schede-mezzi.js?v=20270102a"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -23,7 +24,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.2.0/dist/signature_pad.umd.min.js"></script>
-<link rel="stylesheet" href="stile.css?v=20261226a">
+<link rel="stylesheet" href="stile.css?v=20270102a">
 </head>
 <body>
 
@@ -859,6 +860,8 @@ async function renderAutomezzi(){
         ${["ANA","CAP","REGIONE PIEMONTE"].map(p =>
           `<option value="${p}" ${_automezziFiltro.proprietario===p?"selected":""}>${p}</option>`).join("")}
       </select>
+      <button class="btn-add" id="am-btn-fogli" style="background:var(--grigio-800);">🖨️ Fogli bianchi</button>
+      <button class="btn-add" id="am-btn-scansioni" style="background:var(--grigio-800);">📥 Importa scansioni</button>
       <button class="btn-add" id="am-btn-nuovo">+ Nuovo mezzo</button>
     </div>
     <div class="results-count" id="am-results-count"></div>
@@ -869,6 +872,8 @@ async function renderAutomezzi(){
   document.getElementById("am-filtro-categoria").addEventListener("change", e => { _automezziFiltro.categoria = e.target.value; renderAutomezziGrid(); });
   document.getElementById("am-filtro-posizione").addEventListener("change", e => { _automezziFiltro.posizione = e.target.value; renderAutomezziGrid(); });
   document.getElementById("am-filtro-proprietario").addEventListener("change", e => { _automezziFiltro.proprietario = e.target.value; renderAutomezziGrid(); });
+  document.getElementById("am-btn-fogli").addEventListener("click", () => apriStampaFogliMezzi(null));
+  document.getElementById("am-btn-scansioni").addEventListener("click", scegliScansioniMezzi);
   document.getElementById("am-btn-nuovo").addEventListener("click", () => apriModalMezzo(null));
 
   renderAutomezziGrid();
@@ -1040,6 +1045,7 @@ function renderTabDatiMezzo(){
     <form id="form-mezzo">
       <div class="form-grid">
         <div class="form-field"><label>Targa *</label><input name="targa" required value="${escapeHtml(m.targa||"")}"></div>
+        <div class="form-field"><label>ID Colonna</label><input name="id_colonna" value="${escapeHtml(m.id_colonna||"")}"></div>
         <div class="form-field"><label>Marca</label><input name="marca" value="${escapeHtml(m.marca||"")}"></div>
         <div class="form-field"><label>Modello</label><input name="modello" value="${escapeHtml(m.modello||"")}"></div>
         <div class="form-field"><label>Posti</label><input name="posti" type="number" value="${m.posti??""}"></div>
@@ -1126,6 +1132,7 @@ function renderTabDatiMezzo(){
 
     const payload = {
       targa: fd.get("targa").trim().toUpperCase(),
+      id_colonna: fd.get("id_colonna").trim() || null,
       marca: fd.get("marca") || null,
       modello: fd.get("modello") || null,
       posti: fd.get("posti") ? parseInt(fd.get("posti")) : null,
@@ -1460,97 +1467,7 @@ function mostraFormManutenzione(){
   });
 }
 
-function renderTabMovimentiMezzo(){
-  const m = _modalMezzoCorrente;
-  const body = document.getElementById("modal-body");
-  body.innerHTML = `
-    <div class="storico-toolbar"><button class="btn-add-mini" id="btn-nuovo-movimento">+ Nuova movimentazione</button></div>
-    <div id="movimenti-list"><div class="loading-spin">Caricamento…</div></div>
-  `;
-  document.getElementById("btn-nuovo-movimento").addEventListener("click", () => mostraFormMovimento());
-  caricaMovimenti();
-}
-
-async function caricaMovimenti(){
-  const m = _modalMezzoCorrente;
-  const { data, error } = await sb.from("movimenti_automezzi").select("*").eq("automezzo_id", m.id).order("data_uscita", { ascending:false });
-  const wrap = document.getElementById("movimenti-list");
-  if (!wrap) return;
-
-  if (error){ wrap.innerHTML = `<p>Errore: ${escapeHtml(error.message)}</p>`; return; }
-  if (!data || data.length === 0){ wrap.innerHTML = `<div class="storico-empty">Nessuna movimentazione registrata.</div>`; return; }
-
-  wrap.innerHTML = `
-    <table class="storico-table">
-      <thead><tr><th>Uscita</th><th>Rientro</th><th>Autista</th><th>Destinazione</th><th>Motivo</th><th></th></tr></thead>
-      <tbody>
-        ${data.map(r => `
-          <tr>
-            <td>${formatDataIt(r.data_uscita)}</td>
-            <td>${r.data_rientro? formatDataIt(r.data_rientro) : "—"}</td>
-            <td>${escapeHtml(r.autista||"—")}</td>
-            <td>${escapeHtml(r.destinazione||"—")}</td>
-            <td>${escapeHtml(r.motivo||"—")}</td>
-            <td><button class="row-del" data-id="${r.id}">Elimina</button></td>
-          </tr>
-        `).join("")}
-      </tbody>
-    </table>
-  `;
-  wrap.querySelectorAll(".row-del").forEach(b => b.addEventListener("click", async () => {
-    if (!confirm("Eliminare questa movimentazione?")) return;
-    const { error } = await sb.from("movimenti_automezzi").delete().eq("id", parseInt(b.dataset.id));
-    if (error){ alert("Errore: " + error.message); return; }
-    caricaMovimenti();
-  }));
-}
-
-function mostraFormMovimento(){
-  const m = _modalMezzoCorrente;
-  const wrap = document.getElementById("movimenti-list");
-  const form = document.createElement("div");
-  form.className = "mini-form";
-  form.innerHTML = `
-    <form id="form-movimento">
-      <div class="form-grid">
-        <div class="form-field"><label>Data uscita</label><input type="date" name="data_uscita" value="${new Date().toISOString().slice(0,10)}" required></div>
-        <div class="form-field"><label>Data rientro</label><input type="date" name="data_rientro"></div>
-        <div class="form-field"><label>Autista</label><input name="autista"></div>
-        <div class="form-field"><label>Destinazione</label><input name="destinazione"></div>
-        <div class="form-field"><label>Km partenza</label><input type="number" name="km_partenza"></div>
-        <div class="form-field"><label>Km arrivo</label><input type="number" name="km_arrivo"></div>
-        <div class="form-field full"><label>Motivo</label><input name="motivo"></div>
-        <div class="form-field full"><label>Note</label><textarea name="note"></textarea></div>
-      </div>
-      <div class="form-actions">
-        <button type="button" class="btn-cancel" id="btn-cancel-movimento">Annulla</button>
-        <button type="submit" class="btn-save">Salva</button>
-      </div>
-    </form>
-  `;
-  wrap.prepend(form);
-  document.getElementById("btn-cancel-movimento").addEventListener("click", () => form.remove());
-  document.getElementById("form-movimento").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const payload = {
-      automezzo_id: m.id,
-      data_uscita: fd.get("data_uscita"),
-      data_rientro: fd.get("data_rientro") || null,
-      autista: fd.get("autista") || null,
-      destinazione: fd.get("destinazione") || null,
-      km_partenza: fd.get("km_partenza") ? parseInt(fd.get("km_partenza")) : null,
-      km_arrivo: fd.get("km_arrivo") ? parseInt(fd.get("km_arrivo")) : null,
-      motivo: fd.get("motivo") || null,
-      note: fd.get("note") || null,
-      created_by: state.user.id
-    };
-    const { error } = await sb.from("movimenti_automezzi").insert(payload);
-    if (error){ alert("Errore: " + error.message); return; }
-    form.remove();
-    caricaMovimenti();
-  });
-}
+// Tab Movimentazioni, moduli e importazione scansioni: vedi schede-mezzi.js
 
 
 /* ============================================================

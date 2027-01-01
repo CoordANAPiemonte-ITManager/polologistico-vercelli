@@ -1139,3 +1139,28 @@ button.vol-cru-kpi:disabled{cursor:default;}
 .vol-cru-rapide{display:flex;gap:8px;flex-wrap:wrap;}
 .vol-cru-chip{margin-left:8px;border:1px solid var(--blu-300);background:#eef4fb;color:var(--blu-700);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;cursor:pointer;}
 .vol-cru-home{margin-bottom:10px;}
+
+/* ---------- AUTOMEZZI: movimentazioni e importazione scansioni ---------- */
+.mov-titolo{font-size:12px;font-weight:700;color:var(--blu-900);border-bottom:1px solid var(--grigio-200);padding:6px 0 3px;}
+.mov-nota{font-size:11.5px;color:var(--grigio-600);}
+.mov-danni{color:var(--rosso);}
+.mov-azioni{white-space:nowrap;}
+.mov-azioni > *{display:block;padding:2px 0;font-size:11px;}
+.row-del.mov-blu{color:var(--blu-500);}
+.imp-box{max-width:1280px;height:94vh;max-height:94vh;}
+.imp-box .modal-body{display:flex;flex-direction:column;overflow:hidden;min-height:0;}
+.imp-barra{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;}
+.imp-barra .btn-cancel{padding:5px 11px;}
+.imp-barra .btn-cancel:disabled{opacity:.4;}
+.imp-griglia{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;flex:1;min-height:0;}
+.imp-foglio,.imp-dati{overflow:auto;min-height:0;}
+.imp-foglio{background:var(--grigio-200);border-radius:8px;}
+.imp-foglio canvas{width:100%;display:block;}
+.imp-foglio.imp-zoom canvas{width:190%;}
+.imp-dati form > .form-field,.imp-dati form > .mov-nota{margin-bottom:10px;}
+@media (max-width:800px){
+  .imp-box .modal-body{overflow:auto;}
+  .imp-griglia{grid-template-columns:1fr;flex:none;}
+  .imp-foglio{max-height:55vh;}
+  .imp-dati{overflow:visible;}
+}

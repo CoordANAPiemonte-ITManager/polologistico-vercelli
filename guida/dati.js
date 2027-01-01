@@ -134,14 +134,15 @@ const PAGINE = [
   intro:"Passiamo agli Automezzi. Qui c'è l'anagrafica completa dei mezzi del Polo: per ognuno la scheda, le foto, i documenti, le manutenzioni e le uscite.",
   schermo: () => app("automezzi","Automezzi", `
     <div class="m-barra">${cerca("Cerca per targa…","cerca")}${sel("Tutte le categorie","filtri")}${sel("Tutte le posizioni")}${sel("Tutti i proprietari")}
-      <span class="m-sp"></span>${btn("🗑️ Mezzi dismessi","dismessi","grigio")}${btn("+ Nuovo mezzo","nuovo")}</div>
+      <span class="m-sp"></span>${btn("🗑️ Mezzi dismessi","dismessi","grigio")}${btn("🖨️ Fogli bianchi","fogli","scuro")}${btn("📥 Importa scansioni","scansioni","scuro")}${btn("+ Nuovo mezzo","nuovo")}</div>
     <div class="m-card3" data-h="card">
       <div class="m-card"><div class="m-foto">🚐</div><b>AB123CD</b><small>Fiat Ducato · 9 posti</small>${tag("Operativo","v")}</div>
       <div class="m-card"><div class="m-foto">🚚</div><b>CD456EF</b><small>Iveco Daily · cassonato</small>${tag("In Manutenzione","g")}</div>
       <div class="m-card"><div class="m-foto">🚙</div><b>EF789GH</b><small>Land Rover Defender</small>${tag("Operativo","v")}</div>
     </div>
     <div class="m-modale">${tabs(["Scheda","Foto","Documenti","Manutenzioni","Movimentazioni"],"schede")}
-      <div class="m-campi"><span>Targa <b>AB123CD</b></span><span>Scadenza revisione <b>12/03/2027</b></span><span>Frequenza <b>Ogni 2 anni</b></span><span>Stato <b>Operativo</b></span></div></div>`),
+      <div class="m-campi"><span>Targa <b>AB123CD</b></span><span>Scadenza revisione <b>12/03/2027</b></span><span>Frequenza <b>Ogni 2 anni</b></span><span>Stato <b>Operativo</b></span></div>
+      <div class="m-barra"><span class="m-sp"></span>${btn("+ Nuova movimentazione","movimento")}${btn("Salva e stampa","stampa","scuro")}</div></div>`),
   passi:[
     {t:"Trovare un mezzo", d:"Scrivi la targa, anche solo una parte: l'elenco si filtra mentre scrivi.", h:"cerca",
      v:"Per trovare un mezzo, scrivi la targa qui. Basta anche solo un pezzo: l'elenco si restringe mentre scrivi."},
@@ -151,6 +152,12 @@ const PAGINE = [
      v:"Ogni riquadro è un mezzo. Sotto vedi subito lo stato: operativo, in manutenzione o dismesso. Clicca sul riquadro e si apre la scheda."},
     {t:"Dentro la scheda", d:"Scheda: i dati e le scadenze. Foto: le foto per lato del mezzo. Documenti: libretto, polizze e altro. Manutenzioni: interventi con officina, data e costo. Movimentazioni: uscite e rientri con autista, destinazione e chilometri.", h:"schede",
      v:"La scheda è divisa in schede più piccole, in alto. In Scheda trovi i dati e le scadenze. In Foto le foto del mezzo, lato per lato. In Documenti il libretto e le altre carte. In Manutenzioni gli interventi, con officina, data e costo. E in Movimentazioni le uscite e i rientri, con autista, destinazione e chilometri."},
+    {t:"Registrare un viaggio dall'app", d:"Nella scheda del mezzo apri Movimentazioni e premi + Nuova movimentazione. Compila i dati, poi Salva e stampa: esce il modulo CAP o 1° RGPT già compilato, da firmare. Al rientro usa Modifica per aggiungere km e data.", h:"movimento",
+     v:"Devi registrare un viaggio? Apri la scheda del mezzo, vai in Movimentazioni e premi Nuova movimentazione. Scrivi i dati, poi premi Salva e stampa: esce il modulo già compilato, devi solo farlo firmare. Quando il mezzo rientra, con Modifica aggiungi i chilometri e la data."},
+    {t:"Stampare i fogli bianchi", d:"Con Fogli bianchi stampi i moduli da compilare a mano: scegli CAP o 1° RGPT e quante copie. Se indichi la targa, esce già scritta.", h:"fogli",
+     v:"Se preferisci la carta, premi Fogli bianchi. Scegli il modulo, scegli quante copie, e li stampi. Se vuoi, puoi anche indicare la targa, così sul foglio è già scritta."},
+    {t:"Importare le scansioni", d:"Con Importa scansioni carichi i fogli compilati a mano, anche tanti insieme. Per ogni foglio scrivi la targa, riporta i dati e premi Salva e vai avanti: il viaggio finisce nel mezzo giusto, con la sua scansione.", h:"scansioni",
+     v:"Quando hai raccolto i fogli scritti a mano, scansionali e premi Importa scansioni. Puoi caricarne tanti in una volta. Li vedi uno alla volta: scrivi la targa, riporti i dati che leggi sul foglio e vai avanti. Ogni viaggio finisce nel mezzo giusto, insieme alla sua scansione."},
     {t:"Aggiungere un mezzo", d:"Con + Nuovo mezzo inserisci targa e dati principali. La targa è obbligatoria.", h:"nuovo", solo:"completo",
      v:"Se hai il permesso completo, con Nuovo mezzo ne aggiungi uno. L'unico dato obbligatorio è la targa, il resto puoi completarlo dopo."},
     {t:"Mezzi dismessi", d:"I mezzi non più in uso non si cancellano: finiscono qui, così resta lo storico.", h:"dismessi",

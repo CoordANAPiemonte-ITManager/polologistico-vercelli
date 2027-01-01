@@ -22,8 +22,8 @@
  "automezzi-02.mp3": "fbfb1648322f4c0ccde8e6057b9ab835c147586b",
  "automezzi-03.mp3": "d74ccb2e6117b23534260dc9542301fc1cb51668",
  "automezzi-04.mp3": "52ffa6dedad8444f2475db6bba89f3a6989d2987",
- "automezzi-05.mp3": "c38fb6cfff164fc56c7e241e25ab9d2b4e90b02c",
- "automezzi-06.mp3": "b63f0646b72bf7e8da0b9513580e39eb9c9ede6c",
+ "automezzi-05.mp3": "c2a6ba40df94de6e239160d2902c8c135dd4710a",
+ "automezzi-06.mp3": "28acf23f201d19aa1d7307efcc126a533bed16cb",
  "tlc-00.mp3": "9aef5b4119246f643e134f549d86398b35350b27",
  "tlc-01.mp3": "09be615a0ba8ac28a136ae402da38375c883475c",
  "tlc-02.mp3": "478ed17a803761d5c1ad28ed7176975720d169c0",
@@ -110,5 +110,8 @@
  "home-06.mp3": "5c22dd40635263c77536170ce5693d0c933b1147",
  "volontari-12.mp3": "b0bd5c3a4993e2416a4bcf49888f3ef21bed2858",
  "volontari-13.mp3": "9f87e0bf819d5d2bbb3e6c7f7ee11f65b19d42d5",
- "volontari-14.mp3": "2af8b84f197e79df747254e6c4522b5732c9397d"
+ "volontari-14.mp3": "2af8b84f197e79df747254e6c4522b5732c9397d",
+ "automezzi-07.mp3": "d57f1144244d6d32290c33dcfdb3af2a9bf4e510",
+ "automezzi-08.mp3": "c38fb6cfff164fc56c7e241e25ab9d2b4e90b02c",
+ "automezzi-09.mp3": "b63f0646b72bf7e8da0b9513580e39eb9c9ede6c"
 }
